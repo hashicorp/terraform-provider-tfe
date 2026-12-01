@@ -115,6 +115,11 @@ grep -n 'ForceNew\|Default:\|DiffSuppressFunc\|StateFunc\|ValidateFunc\|Conflict
 grep -c '^func TestAcc' ${f%.go}_test.go                   # existing tests
 ```
 
+These greps are a starting point, not a complete inventory: they miss
+anything defined in a shared helper and definitions that span several lines.
+Read the resource file and every helper it calls (schema builders,
+`CustomizeDiff` functions, shared validators) before filling in the table.
+
 Then describe, attribute by attribute: type, required / optional / computed,
 default, forces replacement, sensitive, deprecated, validation, diff
 suppression, normalization. For the resource: every accepted import ID
@@ -165,6 +170,17 @@ time of the migration, which is the last release where the resource was
 SDKv2, and never change it afterward; otherwise the test stops proving
 anything.
 
+The pinned release is the baseline for users upgrading from the last SDKv2
+release, so it stays fixed even as the resource keeps changing. If a later
+change alters the state those users end up with (a new computed attribute, a
+changed default, a new identity), the migration test is expected to fail.
+Handle the change deliberately, with a state upgrader or a commented
+`withIgnoredAttributes` for a genuinely new attribute, rather than bumping
+the pinned version.
+
+If the pinned release predates resource identity for the resource, identity
+is not compared: there is no identity in the SDKv2 state for users to lose.
+
 Write one test per meaningfully different configuration:
 
 - only required arguments
@@ -178,7 +194,8 @@ Write one test per meaningfully different configuration:
 
 `withIgnoredAttributes` leaves attributes out of the state comparison. Use it
 only for values that change between two reads of the same object, or for
-attributes added after an older pinned release. Comment every use.
+attributes added after an older pinned release. Comment every use, and list
+each one with its reason in the PR description.
 
 Append more steps where useful: an update after the migration, or an import.
 
@@ -353,8 +370,10 @@ block.
 - [ ] Every import ID format still works; identity is unchanged.
 - [ ] Every older state version has an upgrader.
 - [ ] Migration tests cover the configurations in Step 3; every
-      `withIgnoredAttributes` is justified.
-- [ ] No test was loosened to make it pass.
+      `withIgnoredAttributes` is listed in the PR description with its
+      reason.
+- [ ] No test was loosened to make it pass, including by ignoring
+      attributes in the migration tests.
 - [ ] `schema-diff.sh` output is clean; every `--allow` is a block size
       limit replaced by a validator.
 - [ ] Removed from `provider.go` and `sdkv2_inventory_test.go`, registered in

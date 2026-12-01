@@ -160,6 +160,10 @@ func (s *resourceStateSnapshot) compare() statecheck.StateCheck {
 // of two state entries for the same resource. Values come from
 // `terraform show -json`, so null and zero values ("" / 0 / false / []) are
 // distinguished.
+//
+// Identity is only compared when the SDKv2 state has one. A release pinned
+// before the resource gained identity writes none, and the framework
+// implementation adding one is expected: there is nothing for users to lose.
 func diffStateResources(before, after *tfjson.StateResource, ignoreAttributes []string) []string {
 	var diffs []string
 
@@ -173,6 +177,10 @@ func diffStateResources(before, after *tfjson.StateResource, ignoreAttributes []
 	}
 	diffs = append(diffs, diffValueMaps("attribute", before.AttributeValues, after.AttributeValues, ignored)...)
 
+	if before.IdentitySchemaVersion == nil && len(before.IdentityValues) == 0 {
+		return diffs
+	}
+
 	beforeIDVersion, afterIDVersion := derefUint64(before.IdentitySchemaVersion), derefUint64(after.IdentitySchemaVersion)
 	if beforeIDVersion != afterIDVersion {
 		diffs = append(diffs, fmt.Sprintf("identity_schema_version: %s -> %s", beforeIDVersion, afterIDVersion))
@@ -180,6 +188,48 @@ func diffStateResources(before, after *tfjson.StateResource, ignoreAttributes []
 	diffs = append(diffs, diffValueMaps("identity", before.IdentityValues, after.IdentityValues, nil)...)
 
 	return diffs
+}
+
+func TestDiffStateResources_identity(t *testing.T) {
+	v0, v1 := uint64(0), uint64(1)
+	identity := map[string]any{"id": "var-1", "hostname": "app.terraform.io"}
+
+	cases := map[string]struct {
+		before, after *tfjson.StateResource
+		want          []string
+	}{
+		"SDKv2 state predates identity": {
+			before: &tfjson.StateResource{},
+			after:  &tfjson.StateResource{IdentitySchemaVersion: &v0, IdentityValues: identity},
+		},
+		"identity unchanged": {
+			before: &tfjson.StateResource{IdentitySchemaVersion: &v0, IdentityValues: identity},
+			after:  &tfjson.StateResource{IdentitySchemaVersion: &v0, IdentityValues: identity},
+		},
+		"identity version changed": {
+			before: &tfjson.StateResource{IdentitySchemaVersion: &v0, IdentityValues: identity},
+			after:  &tfjson.StateResource{IdentitySchemaVersion: &v1, IdentityValues: identity},
+			want:   []string{"identity_schema_version: 0 -> 1"},
+		},
+		"identity lost": {
+			before: &tfjson.StateResource{IdentitySchemaVersion: &v0, IdentityValues: identity},
+			after:  &tfjson.StateResource{},
+			want: []string{
+				"identity_schema_version: 0 -> none",
+				`identity "hostname": "app.terraform.io" -> absent`,
+				`identity "id": "var-1" -> absent`,
+			},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := diffStateResources(tc.before, tc.after, nil)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("got %#v, want %#v", got, tc.want)
+			}
+		})
+	}
 }
 
 func diffValueMaps(kind string, before, after map[string]any, ignored map[string]bool) []string {

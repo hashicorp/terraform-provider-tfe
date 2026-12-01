@@ -28,7 +28,8 @@
 set -euo pipefail
 
 usage() {
-  sed -n '5,14p' "$0" | sed 's/^# \{0,1\}//'
+  # Print the header comment from "# Usage:" to its end.
+  awk '/^# Usage:/ { p = 1 } p && !/^#/ { exit } p { sub(/^# ?/, ""); print }' "$0"
   exit 2
 }
 
@@ -38,7 +39,13 @@ names=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --base) base="${2:?--base needs a ref}"; shift 2 ;;
-    --allow) allows+=("${2:?--allow needs a value}"); shift 2 ;;
+    --allow)
+      a="${2:?--allow needs a value}"
+      case "$a" in
+        ?*=*-\>*) ;;
+        *) echo "invalid --allow: $a (expected 'PATH=FROM->TO')" >&2; exit 2 ;;
+      esac
+      allows+=("$a"); shift 2 ;;
     -h|--help) usage ;;
     -*) echo "unknown flag: $1" >&2; usage ;;
     *) names+=("$1"); shift ;;
@@ -101,13 +108,14 @@ awk -v allowfile="$allow_file" '
     while ((getline a < allowfile) > 0) {
       eq = index(a, "="); arrow = 0
       for (i = length(a) - 1; i > eq; i--) if (substr(a, i, 2) == "->") { arrow = i; break }
-      if (eq == 0 || arrow == 0) { print "invalid --allow: " a > "/dev/stderr"; exit 2 }
+      if (eq == 0 || arrow == 0) { print "invalid --allow: " a > "/dev/stderr"; bad = 1; exit 2 }
       allow[substr(a, 1, eq - 1) SUBSEP substr(a, eq + 1, arrow - eq - 1) SUBSEP substr(a, arrow + 2)] = 1
     }
   }
   FNR == NR { split_line($0, kv); before[kv["path"]] = kv["value"]; paths[kv["path"]] = 1; next }
   { split_line($0, kv); after[kv["path"]] = kv["value"]; paths[kv["path"]] = 1 }
   END {
+    if (bad) exit 2
     n = asorti_compat(paths, sorted)
     for (i = 1; i <= n; i++) {
       p = sorted[i]
