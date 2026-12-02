@@ -179,6 +179,13 @@ func resourceTFETeamProjectAccess() *schema.Resource {
 							Computed:    true,
 						},
 
+						"discard_and_cancel_runs": {
+							Description: "The permission to discard and cancel runs within the project's workspaces, independent of the `runs` permission. Default: `false`.",
+							Type:        schema.TypeBool,
+							Optional:    true,
+							Computed:    true,
+						},
+
 						"runs": {
 							Description: "The permission to grant the project's workspaces' runs. Default: `read`. Valid strings: `read`, `plan`, or `apply`.",
 							Type:        schema.TypeString,
@@ -359,6 +366,10 @@ func resourceTFETeamProjectAccessCreate(ctx context.Context, d *schema.ResourceD
 		workspaceAccess.SetPolicyOverrides(ptr(v.(bool)))
 	}
 
+	if v, ok := d.GetOk("workspace_access.0.discard_and_cancel_runs"); ok {
+		workspaceAccess.SetDiscardAndCancelRuns(ptr(v.(bool)))
+	}
+
 	attributes.SetProjectAccess(projectAccess)
 	attributes.SetWorkspaceAccess(workspaceAccess)
 
@@ -454,16 +465,17 @@ func resourceTFETeamProjectAccessRead(ctx context.Context, d *schema.ResourceDat
 
 	if wa := attrs.GetWorkspaceAccess(); wa != nil {
 		workspaceAccess := []map[string]interface{}{{
-			"state_versions":   enumStringOrEmpty(wa.GetStateVersions()),
-			"sentinel_mocks":   enumStringOrEmpty(wa.GetSentinelMocks()),
-			"runs":             enumStringOrEmpty(wa.GetRuns()),
-			"variables":        enumStringOrEmpty(wa.GetVariables()),
-			"create":           valueOrZero(wa.GetCreate()),
-			"locking":          valueOrZero(wa.GetLocking()),
-			"move":             valueOrZero(wa.GetMove()),
-			"delete":           valueOrZero(wa.GetDelete()),
-			"run_tasks":        valueOrZero(wa.GetRunTasks()),
-			"policy_overrides": valueOrZero(wa.GetPolicyOverrides()),
+			"state_versions":          enumStringOrEmpty(wa.GetStateVersions()),
+			"sentinel_mocks":          enumStringOrEmpty(wa.GetSentinelMocks()),
+			"runs":                    enumStringOrEmpty(wa.GetRuns()),
+			"variables":               enumStringOrEmpty(wa.GetVariables()),
+			"create":                  valueOrZero(wa.GetCreate()),
+			"locking":                 valueOrZero(wa.GetLocking()),
+			"move":                    valueOrZero(wa.GetMove()),
+			"delete":                  valueOrZero(wa.GetDelete()),
+			"run_tasks":               valueOrZero(wa.GetRunTasks()),
+			"policy_overrides":        valueOrZero(wa.GetPolicyOverrides()),
+			"discard_and_cancel_runs": valueOrZero(wa.GetDiscardAndCancelRuns()),
 		}}
 
 		if err := d.Set("workspace_access", workspaceAccess); err != nil {
@@ -589,6 +601,12 @@ func resourceTFETeamProjectAccessUpdate(ctx context.Context, d *schema.ResourceD
 	if d.HasChange("workspace_access.0.policy_overrides") {
 		if v, ok := d.GetOkExists("workspace_access.0.policy_overrides"); ok {
 			workspaceAccess.SetPolicyOverrides(ptr(v.(bool)))
+		}
+	}
+
+	if d.HasChange("workspace_access.0.discard_and_cancel_runs") {
+		if v, ok := d.GetOkExists("workspace_access.0.discard_and_cancel_runs"); ok {
+			workspaceAccess.SetDiscardAndCancelRuns(ptr(v.(bool)))
 		}
 	}
 

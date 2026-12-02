@@ -107,6 +107,7 @@ Optional:
 
 - `create` (Boolean) The permission to create the project's workspaces in the project. Default: `false`.
 - `delete` (Boolean) The permission to delete the project's workspaces. Default: `false`.
+- `discard_and_cancel_runs` (Boolean) The permission to discard and cancel runs within the project's workspaces, independent of the `runs` permission. Default: `false`.
 - `locking` (Boolean) The permission to manually lock or unlock the project's workspaces. Default: `false`.
 - `move` (Boolean) The permission to move workspaces into and out of the project. The team must also have permissions to the project(s) receiving the workspace(s). Default: `false`.
 - `policy_overrides` (Boolean) Allows a team to override soft-mandatory policy evaluations, provided that team has been granted the org level delegate policy overrides permission. Default: `false`.

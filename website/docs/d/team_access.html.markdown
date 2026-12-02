@@ -42,3 +42,4 @@ The `permissions` block contains:
 * `workspace_locking` - Whether the team can manually lock or unlock the workspace.
 * `run_tasks` - Whether the team can manage workspace run tasks.
 * `policy_overrides` - This permission allows a team to override soft-mandatory policy evaluations, provided that team has been granted the org level 'delegate policy overrides' permission.
+* `discard_and_cancel_runs` - Whether the team can discard and cancel runs in the workspace.

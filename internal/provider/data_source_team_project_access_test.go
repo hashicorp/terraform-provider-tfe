@@ -117,6 +117,33 @@ func TestAccTFETeamProjectCustomAccessDataSource_policyOverrides(t *testing.T) {
 	})
 }
 
+func TestAccTFETeamProjectCustomAccessDataSource_discardAndCancelRuns(t *testing.T) {
+	skipUnlessBeta(t)
+	tfeClient, err := getClientUsingEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	org, orgCleanup := createBusinessOrganization(t, tfeClient)
+	t.Cleanup(orgCleanup)
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccMuxedProviders,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccTFETeamProjectCustomAccessDataSourceConfig_discardAndCancelRuns(org.Name),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(
+						"data.tfe_team_project_access.foobar_custom", "access", "custom"),
+					resource.TestCheckResourceAttr(
+						"data.tfe_team_project_access.foobar_custom", "workspace_access.0.discard_and_cancel_runs", "true"),
+				),
+			},
+		},
+	})
+}
+
 func TestAccTFETeamProjectCustomAccessDataSource_basic_with_project_variable_sets(t *testing.T) {
 	tfeClient, err := getClientUsingEnv()
 	if err != nil {
@@ -276,6 +303,35 @@ resource "tfe_team_project_access" "foobar_custom" {
     delete           = false
     run_tasks        = false
     policy_overrides = true
+  }
+}
+
+data "tfe_team_project_access" "foobar_custom" {
+  team_id    = tfe_team.foobar_custom.id
+  project_id = tfe_project.foobar_custom.id
+  depends_on = [tfe_team_project_access.foobar_custom]
+}`, organization, organization)
+}
+
+func testAccTFETeamProjectCustomAccessDataSourceConfig_discardAndCancelRuns(organization string) string {
+	return fmt.Sprintf(`
+resource "tfe_team" "foobar_custom" {
+  name         = "team-test2"
+  organization = "%s"
+}
+
+resource "tfe_project" "foobar_custom" {
+  name         = "projecttest2"
+  organization = "%s"
+}
+
+resource "tfe_team_project_access" "foobar_custom" {
+  access     = "custom"
+  team_id    = tfe_team.foobar_custom.id
+  project_id = tfe_project.foobar_custom.id
+
+  workspace_access {
+    discard_and_cancel_runs = true
   }
 }
 

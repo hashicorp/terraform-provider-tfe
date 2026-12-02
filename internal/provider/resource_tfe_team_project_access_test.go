@@ -107,6 +107,34 @@ func TestAccTFETeamProjectCustomAccess_policyOverrides(t *testing.T) {
 	})
 }
 
+func TestAccTFETeamProjectCustomAccess_discardAndCancelRuns(t *testing.T) {
+	skipUnlessBeta(t)
+	rInt := rand.New(rand.NewSource(time.Now().UnixNano())).Int()
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccMuxedProviders,
+		CheckDestroy:             testAccCheckTFETeamProjectAccessDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccTFETeamProjectCustomAccess_discardAndCancelRuns(rInt, true),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("tfe_team_project_access.custom_foobar", "access", "custom"),
+					resource.TestCheckResourceAttr("tfe_team_project_access.custom_foobar", "workspace_access.0.runs", "read"),
+					resource.TestCheckResourceAttr("tfe_team_project_access.custom_foobar", "workspace_access.0.discard_and_cancel_runs", "true"),
+				),
+			},
+			{
+				Config: testAccTFETeamProjectCustomAccess_discardAndCancelRuns(rInt, false),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("tfe_team_project_access.custom_foobar", "access", "custom"),
+					resource.TestCheckResourceAttr("tfe_team_project_access.custom_foobar", "workspace_access.0.discard_and_cancel_runs", "false"),
+				),
+			},
+		},
+	})
+}
+
 func TestAccTFETeamProjectCustomAccess_with_project_variable_sets(t *testing.T) {
 	tmAccess := &tfe.TeamProjectAccess{}
 	rInt := rand.New(rand.NewSource(time.Now().UnixNano())).Int()
@@ -608,6 +636,34 @@ resource "tfe_team_project_access" "custom_foobar" {
     policy_overrides = true
   }
 }`, rInt, access)
+}
+
+func testAccTFETeamProjectCustomAccess_discardAndCancelRuns(rInt int, discardAndCancelRuns bool) string {
+	return fmt.Sprintf(`
+resource "tfe_organization" "foobar_2" {
+  name  = "tst-terraform-%d"
+  email = "admin@company.com"
+}
+
+resource "tfe_team" "foobar_2" {
+  name         = "team-test"
+  organization = tfe_organization.foobar_2.id
+}
+
+resource "tfe_project" "foobar_2" {
+  name         = "projecttest"
+  organization = tfe_organization.foobar_2.id
+}
+
+resource "tfe_team_project_access" "custom_foobar" {
+  access       = "custom"
+  team_id      = tfe_team.foobar_2.id
+  project_id   = tfe_project.foobar_2.id
+  workspace_access {
+    runs                    = "read"
+    discard_and_cancel_runs = %t
+  }
+}`, rInt, discardAndCancelRuns)
 }
 
 func testAccTFETeamProjectCustomAccess_with_project_variable_sets(rInt int, access tfe.TeamProjectAccessType) string {

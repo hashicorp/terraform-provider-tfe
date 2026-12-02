@@ -52,3 +52,4 @@ The `workspace_access` block contains:
 * `delete` - Whether the team can delete workspaces in the project.
 * `run_tasks` - Whether the team can manage run tasks in the project's workspaces.
 * `policy_overrides` - This permission allows a team to override soft-mandatory policy evaluations, provided that team has been granted the org level 'delegate policy overrides' permission.
+* `discard_and_cancel_runs` - Whether the team can discard and cancel runs within the project's workspaces.

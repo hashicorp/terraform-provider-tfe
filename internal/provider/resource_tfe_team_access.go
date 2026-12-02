@@ -37,6 +37,7 @@ const (
 	permissionsWorkspaceLockingKey = "workspace_locking"
 	permissionsRunTasksKey         = "run_tasks"
 	permissionsPolicyOverridesKey  = "policy_overrides"
+	permissionsDiscardAndCancelKey = "discard_and_cancel_runs"
 )
 
 func resourceTFETeamAccess() *schema.Resource {
@@ -169,6 +170,13 @@ func resourceTFETeamAccess() *schema.Resource {
 							Optional:    true,
 							Computed:    true,
 						},
+
+						permissionsDiscardAndCancelKey: {
+							Description: "Whether or not to grant the team permission to discard and cancel runs in the workspace, independent of the `runs` permission.",
+							Type:        schema.TypeBool,
+							Optional:    true,
+							Computed:    true,
+						},
 					},
 				},
 			},
@@ -194,7 +202,7 @@ func resourceTFETeamAccess() *schema.Resource {
 	}
 }
 
-// applyTeamWorkspacePermissionAttrs reads the seven custom workspace
+// applyTeamWorkspacePermissionAttrs reads the custom workspace
 // permission fields from Terraform state and writes them onto attrs.
 //
 // When checkChanges is false (Create path), all fields present in config are
@@ -271,6 +279,13 @@ func applyTeamWorkspacePermissionAttrs(d *schema.ResourceData, attrs models.Team
 	if apply(policyOverridesPath) {
 		if v, ok := d.GetOkExists(policyOverridesPath); ok { //nolint:staticcheck
 			attrs.SetPolicyOverrides(ptr(v.(bool)))
+		}
+	}
+
+	discardAndCancelPath := fmt.Sprintf("%s.0.%s", teamAccessPermissionsKey, permissionsDiscardAndCancelKey)
+	if apply(discardAndCancelPath) {
+		if v, ok := d.GetOkExists(discardAndCancelPath); ok { //nolint:staticcheck
+			attrs.SetDiscardAndCancelRuns(ptr(v.(bool)))
 		}
 	}
 
@@ -389,6 +404,7 @@ func resourceTFETeamAccessRead(d *schema.ResourceData, meta interface{}) error {
 		permissionsWorkspaceLockingKey: valueOrZero(attrs.GetWorkspaceLocking()),
 		permissionsRunTasksKey:         valueOrZero(attrs.GetRunTasks()),
 		permissionsPolicyOverridesKey:  valueOrZero(attrs.GetPolicyOverrides()),
+		permissionsDiscardAndCancelKey: valueOrZero(attrs.GetDiscardAndCancelRuns()),
 	}}
 	if err := d.Set(teamAccessPermissionsKey, permissions); err != nil {
 		return fmt.Errorf("error setting permissions for team access %s: %w", d.Id(), err)
@@ -447,6 +463,7 @@ func resourceTFETeamAccessUpdate(d *schema.ResourceData, meta interface{}) error
 		permissionsWorkspaceLockingKey: valueOrZero(updatedAttrs.GetWorkspaceLocking()),
 		permissionsRunTasksKey:         valueOrZero(updatedAttrs.GetRunTasks()),
 		permissionsPolicyOverridesKey:  valueOrZero(updatedAttrs.GetPolicyOverrides()),
+		permissionsDiscardAndCancelKey: valueOrZero(updatedAttrs.GetDiscardAndCancelRuns()),
 	}}
 	if err := d.Set(teamAccessPermissionsKey, permissions); err != nil {
 		return fmt.Errorf("error setting permissions for team access %s: %w", d.Id(), err)

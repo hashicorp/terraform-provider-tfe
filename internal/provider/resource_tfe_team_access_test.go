@@ -172,6 +172,34 @@ func TestAccTFETeamAccess_policyOverrides(t *testing.T) {
 	})
 }
 
+func TestAccTFETeamAccess_discardAndCancelRuns(t *testing.T) {
+	skipUnlessBeta(t)
+	rInt := rand.New(rand.NewSource(time.Now().UnixNano())).Int()
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccMuxedProviders,
+		CheckDestroy:             testAccCheckTFETeamAccessDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccTFETeamAccess_discardAndCancelRuns(rInt, true),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("tfe_team_access.foobar", "access", "custom"),
+					resource.TestCheckResourceAttr("tfe_team_access.foobar", "permissions.0.runs", "read"),
+					resource.TestCheckResourceAttr("tfe_team_access.foobar", "permissions.0.discard_and_cancel_runs", "true"),
+				),
+			},
+			{
+				Config: testAccTFETeamAccess_discardAndCancelRuns(rInt, false),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("tfe_team_access.foobar", "access", "custom"),
+					resource.TestCheckResourceAttr("tfe_team_access.foobar", "permissions.0.discard_and_cancel_runs", "false"),
+				),
+			},
+		},
+	})
+}
+
 func TestAccTFETeamAccess_updateToCustom(t *testing.T) {
 	tmAccess := &tfe.TeamAccess{}
 	rInt := rand.New(rand.NewSource(time.Now().UnixNano())).Int()
@@ -624,4 +652,36 @@ resource "tfe_team_access" "foobar" {
   team_id      = tfe_team.foobar.id
   workspace_id = tfe_workspace.foobar.id
 }`, rInt)
+}
+
+func testAccTFETeamAccess_discardAndCancelRuns(rInt int, discardAndCancelRuns bool) string {
+	return fmt.Sprintf(`
+resource "tfe_organization" "foobar" {
+  name  = "tst-terraform-%d"
+  email = "admin@company.com"
+}
+
+resource "tfe_team" "foobar" {
+  name         = "team-test"
+  organization = tfe_organization.foobar.id
+}
+
+resource "tfe_workspace" "foobar" {
+  name         = "workspace-test"
+  organization = tfe_organization.foobar.id
+}
+
+resource "tfe_team_access" "foobar" {
+  permissions {
+    runs = "read"
+    variables = "read"
+    state_versions = "read"
+    sentinel_mocks = "none"
+    workspace_locking = false
+    run_tasks = false
+    discard_and_cancel_runs = %t
+  }
+  team_id      = tfe_team.foobar.id
+  workspace_id = tfe_workspace.foobar.id
+}`, rInt, discardAndCancelRuns)
 }

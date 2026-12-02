@@ -1,0 +1,11 @@
+kind: ENHANCEMENTS
+body: Adds the `discard_and_cancel_runs` custom permission, which allows a team to discard and cancel runs independent of its `runs` permission.
+time: 2026-12-02T15:52:24.144169-05:00
+custom:
+    Issue: ""
+    Resources: |-
+        r/tfe_team_access
+        r/tfe_team_project_access
+        d/tfe_team_access
+        d/tfe_team_project_access
+    User: danieldnedialkov

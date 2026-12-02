@@ -81,6 +81,12 @@ func dataSourceTFETeamAccess() *schema.Resource {
 							Type:        schema.TypeBool,
 							Computed:    true,
 						},
+
+						"discard_and_cancel_runs": {
+							Description: "Whether the team can discard and cancel runs in the workspace.",
+							Type:        schema.TypeBool,
+							Computed:    true,
+						},
 					},
 				},
 			},

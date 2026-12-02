@@ -74,6 +74,7 @@ Required:
 
 Optional:
 
+- `discard_and_cancel_runs` (Boolean) Whether or not to grant the team permission to discard and cancel runs in the workspace, independent of the `runs` permission.
 - `policy_overrides` (Boolean) Allows a team to override soft-mandatory policy evaluations, provided that team has been granted the org level 'delegate policy overrides' permission.
 
 
