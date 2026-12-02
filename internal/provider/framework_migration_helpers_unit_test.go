@@ -23,9 +23,10 @@ func TestDiffStateResources(t *testing.T) {
 	}
 
 	cases := map[string]struct {
-		mutate func(*tfjson.StateResource)
-		ignore []string
-		want   []string
+		mutateBefore func(*tfjson.StateResource)
+		mutate       func(*tfjson.StateResource)
+		ignore       []string
+		want         []string
 	}{
 		"identical": {},
 		"empty string becomes null": {
@@ -64,15 +65,34 @@ func TestDiffStateResources(t *testing.T) {
 				`identity "hostname": absent -> "app.terraform.io"`,
 			},
 		},
+		"SDKv2 state predates identity": {
+			mutateBefore: func(r *tfjson.StateResource) {
+				r.IdentitySchemaVersion = nil
+				r.IdentityValues = nil
+			},
+		},
+		"identity lost": {
+			mutate: func(r *tfjson.StateResource) {
+				r.IdentitySchemaVersion = nil
+				r.IdentityValues = nil
+			},
+			want: []string{
+				"identity_schema_version: 0 -> none",
+				`identity "id": "x-1" -> absent`,
+			},
+		},
 	}
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			after := base()
+			before, after := base(), base()
+			if tc.mutateBefore != nil {
+				tc.mutateBefore(before)
+			}
 			if tc.mutate != nil {
 				tc.mutate(after)
 			}
-			got := diffStateResources(base(), after, tc.ignore)
+			got := diffStateResources(before, after, tc.ignore)
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("got  %q\nwant %q", got, tc.want)
 			}

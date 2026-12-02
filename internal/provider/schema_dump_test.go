@@ -20,7 +20,8 @@ import (
 // scripts/schema-diff.sh, which runs it before and after a plugin framework
 // migration and compares the output (docs/framework-migration.md).
 //
-// It is skipped unless SCHEMA_DUMP is set:
+// It is skipped unless SCHEMA_DUMP is set; SCHEMA_DUMP_OUT must then be set
+// to the output file path:
 //
 //	SCHEMA_DUMP=tfe_team,data.tfe_team SCHEMA_DUMP_OUT=/tmp/schema.txt \
 //	  go test ./internal/provider -run '^TestSchemaDump$' -count=1

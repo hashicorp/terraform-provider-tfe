@@ -1,6 +1,6 @@
 # Creating New Resources
 
-As we work to migrate older resources from the provider SDK v2 to the [Plugin Framework](https://developer.hashicorp.com/terraform/plugin/framework), the hashicorp/tfe provider serves plugin protocol v6, with the SDK v2 provider upgraded from protocol v5 and [muxed together](https://github.com/hashicorp/terraform-provider-tfe/blob/20448c7293b2e116b633eef4bc73881b060aa32e/main.go#L51) with the framework provider.
+As we work to migrate older resources from the provider SDK v2 to the [Plugin Framework](https://developer.hashicorp.com/terraform/plugin/framework), the hashicorp/tfe provider serves plugin protocol v6, with the SDK v2 provider upgraded from protocol v5 and [muxed together](https://github.com/hashicorp/terraform-provider-tfe/blob/140dda82c3cc39ddcf97045b1f572618408f163f/main.go#L52-L68) with the framework provider.
 
 To migrate an existing resource, see [Migrating to the Plugin Framework](framework-migration.md).
 

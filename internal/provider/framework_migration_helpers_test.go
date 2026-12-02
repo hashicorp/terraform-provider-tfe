@@ -190,48 +190,6 @@ func diffStateResources(before, after *tfjson.StateResource, ignoreAttributes []
 	return diffs
 }
 
-func TestDiffStateResources_identity(t *testing.T) {
-	v0, v1 := uint64(0), uint64(1)
-	identity := map[string]any{"id": "var-1", "hostname": "app.terraform.io"}
-
-	cases := map[string]struct {
-		before, after *tfjson.StateResource
-		want          []string
-	}{
-		"SDKv2 state predates identity": {
-			before: &tfjson.StateResource{},
-			after:  &tfjson.StateResource{IdentitySchemaVersion: &v0, IdentityValues: identity},
-		},
-		"identity unchanged": {
-			before: &tfjson.StateResource{IdentitySchemaVersion: &v0, IdentityValues: identity},
-			after:  &tfjson.StateResource{IdentitySchemaVersion: &v0, IdentityValues: identity},
-		},
-		"identity version changed": {
-			before: &tfjson.StateResource{IdentitySchemaVersion: &v0, IdentityValues: identity},
-			after:  &tfjson.StateResource{IdentitySchemaVersion: &v1, IdentityValues: identity},
-			want:   []string{"identity_schema_version: 0 -> 1"},
-		},
-		"identity lost": {
-			before: &tfjson.StateResource{IdentitySchemaVersion: &v0, IdentityValues: identity},
-			after:  &tfjson.StateResource{},
-			want: []string{
-				"identity_schema_version: 0 -> none",
-				`identity "hostname": "app.terraform.io" -> absent`,
-				`identity "id": "var-1" -> absent`,
-			},
-		},
-	}
-
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			got := diffStateResources(tc.before, tc.after, nil)
-			if !reflect.DeepEqual(got, tc.want) {
-				t.Errorf("got %#v, want %#v", got, tc.want)
-			}
-		})
-	}
-}
-
 func diffValueMaps(kind string, before, after map[string]any, ignored map[string]bool) []string {
 	keys := make(map[string]bool, len(before)+len(after))
 	for k := range before {
