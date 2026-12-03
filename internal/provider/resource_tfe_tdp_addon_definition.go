@@ -8,13 +8,16 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 
+	tfe "github.com/hashicorp/go-tfe"
 	tfev2 "github.com/hashicorp/go-tfe/v2"
 	"github.com/hashicorp/go-tfe/v2/api/devportal"
 	"github.com/hashicorp/go-tfe/v2/api/models"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
@@ -26,8 +29,12 @@ import (
 )
 
 var (
-	_ resource.Resource              = (*resourceTFETDPAddonDefinition)(nil)
-	_ resource.ResourceWithConfigure = (*resourceTFETDPAddonDefinition)(nil)
+	_ resource.Resource                = (*resourceTFETDPAddonDefinition)(nil)
+	_ resource.ResourceWithConfigure   = (*resourceTFETDPAddonDefinition)(nil)
+	_ resource.ResourceWithModifyPlan  = (*resourceTFETDPAddonDefinition)(nil)
+	_ resource.ResourceWithImportState = (*resourceTFETDPAddonDefinition)(nil)
+
+	tdpAddonDefinitionNameRegexp = regexp.MustCompile(`^[a-zA-Z0-9_-]*$`)
 )
 
 type resourceTFETDPAddonDefinition struct{ config ConfiguredClient }
@@ -102,7 +109,7 @@ func (r *resourceTFETDPAddonDefinition) Schema(ctx context.Context, req resource
 				Description: "Add-on definition name.",
 				Validators: []validator.String{
 					stringvalidator.LengthBetween(1, 50),
-					stringvalidator.RegexMatches(regexp.MustCompile(`^[a-zA-Z0-9_-]*$`), "must contain only alphanumeric characters, underscores, and hyphens"),
+					stringvalidator.RegexMatches(tdpAddonDefinitionNameRegexp, "must contain only alphanumeric characters, underscores, and hyphens"),
 				},
 			},
 			"summary": schema.StringAttribute{
@@ -178,6 +185,111 @@ func (r *resourceTFETDPAddonDefinition) Schema(ctx context.Context, req resource
 
 func (r *resourceTFETDPAddonDefinition) addonDefinitions(org string) *devportal.OrganizationsItemAddonDefinitionsRequestBuilder {
 	return r.config.ClientV2.API.DevPortal().Organizations().ByOrganization_name(org).AddonDefinitions()
+}
+
+func (r *resourceTFETDPAddonDefinition) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.Plan.Raw.IsNull() {
+		return
+	}
+
+	var plan modelTFETDPAddonDefinition
+	var configuredOrg types.String
+	orgPath := path.Root("organization")
+
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, orgPath, &configuredOrg)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	if !configuredOrg.IsUnknown() {
+		var org string
+		resp.Diagnostics.Append(r.config.dataOrDefaultOrganization(ctx, req.Config, &org)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, orgPath, org)...)
+		if !req.State.Raw.IsNull() {
+			var prior types.String
+			resp.Diagnostics.Append(req.State.GetAttribute(ctx, orgPath, &prior)...)
+			if !resp.Diagnostics.HasError() && !prior.Equal(types.StringValue(org)) {
+				resp.RequiresReplace.Append(orgPath)
+			}
+		}
+	}
+
+	if resp.Diagnostics.HasError() || plan.ModuleID.IsUnknown() || plan.ModuleSource.IsUnknown() {
+		return
+	}
+
+	module, err := r.config.Client.RegistryNoCodeModules.Read(ctx, plan.ModuleID.ValueString(), nil)
+	if err != nil {
+		if errors.Is(err, tfe.ErrResourceNotFound) {
+			resp.Diagnostics.AddAttributeError(
+				path.Root("module_id"),
+				"No-code module not found",
+				fmt.Sprintf("Add-on definition %q references no-code module %q, which could not be found.", plan.Name.ValueString(), plan.ModuleID.ValueString()),
+			)
+			return
+		}
+		resp.Diagnostics.AddAttributeError(
+			path.Root("module_id"),
+			"Cannot read no-code module",
+			fmt.Sprintf("Add-on definition %q references module %q: %s", plan.Name.ValueString(), plan.ModuleID.ValueString(), err),
+		)
+		return
+	}
+	if module == nil || module.RegistryModule == nil || module.RegistryModule.ID == "" {
+		resp.Diagnostics.AddError("Missing registry module", "The no-code module response did not identify its registry module.")
+		return
+	}
+
+	registry, err := r.config.Client.RegistryModules.Read(ctx, tfe.RegistryModuleID{ID: module.RegistryModule.ID})
+	if err != nil {
+		resp.Diagnostics.AddError("Cannot read registry module", err.Error())
+		return
+	}
+
+	host := r.config.Hostname
+	if registry.RegistryName == tfe.PublicRegistry {
+		host = "registry.terraform.io"
+	}
+	source := strings.Join([]string{registry.Namespace, registry.Name, registry.Provider}, "/")
+	plannedSource := plan.ModuleSource.ValueString()
+	if plannedSource != source && (host == "" || plannedSource != host+"/"+source) {
+		expected := source
+		if host != "" {
+			expected = host + "/" + source
+		}
+		resp.Diagnostics.AddAttributeError(
+			path.Root("module_source"),
+			"Module references do not match",
+			fmt.Sprintf("No-code module %q refers to %s, not %s.", plan.ModuleID.ValueString(), expected, plannedSource),
+		)
+	}
+}
+
+func (r *resourceTFETDPAddonDefinition) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	org, name, err := parseTDPAddonDefinitionImport(req.ID)
+	if err != nil {
+		resp.Diagnostics.AddError("Invalid TDP add-on definition import identifier", err.Error())
+		return
+	}
+
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("organization"), org)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("name"), name)...)
+}
+
+func parseTDPAddonDefinitionImport(identifier string) (string, string, error) {
+	parts := strings.Split(identifier, "/")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return "", "", fmt.Errorf("expected import identifier in the format <organization>/<name>, got %q", identifier)
+	}
+	org, name := parts[0], parts[1]
+	if len(name) > 50 || !tdpAddonDefinitionNameRegexp.MatchString(name) {
+		return "", "", fmt.Errorf("add-on definition name %q in import identifier %q must be 1-50 characters and contain only alphanumeric characters, underscores, and hyphens; expected <organization>/<name>", name, identifier)
+	}
+	return org, name, nil
 }
 
 func (r *resourceTFETDPAddonDefinition) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
