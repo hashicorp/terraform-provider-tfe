@@ -1,0 +1,1340 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Contributor documentation and reference for the hashicorp/tfe Terraform provider">
+      
+      
+      
+      
+        <link rel="prev" href="../new-resources/">
+      
+      
+        <link rel="next" href="../testing/">
+      
+      <link rel="icon" href="../images/hashicorp-black.png">
+      <meta name="generator" content="mkdocs-1.4.2, mkdocs-material-9.0.6">
+    
+    
+      
+        <title>Migrating to the Plugin Framework - hashicorp/tfe Terraform Provider - Contributor Guide</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.558e4712.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.2505c338.min.css">
+      
+      
+
+    
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+    
+  </head>
+  
+  
+    
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="hashicorp" data-md-color-primary="black" data-md-color-accent="blue">
+  
+    
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#migrating-resources-from-sdkv2-to-the-plugin-framework" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="hashicorp/tfe Terraform Provider - Contributor Guide" class="md-header__button md-logo" aria-label="hashicorp/tfe Terraform Provider - Contributor Guide" data-md-component="logo">
+      
+  <img src="../images/hashicorp.png" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3V6m0 5h18v2H3v-2m0 5h18v2H3v-2Z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            hashicorp/tfe Terraform Provider - Contributor Guide
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Migrating to the Plugin Framework
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+    
+    
+      <label class="md-header__button md-icon" for="__search">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.516 6.516 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5Z"/></svg>
+      </label>
+      <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.516 6.516 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5Z"/></svg>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11h12Z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12 19 6.41Z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/hashicorp/terraform-provider-tfe" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.2.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc.--><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6zm-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3zm44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9zM244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8zM97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1zm-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7zm32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1zm-11.4-14.7c-1.6 1-1.6 3.6 0 5.9 1.6 2.3 4.3 3.3 5.6 2.3 1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2z"/></svg>
+  </div>
+  <div class="md-source__repository">
+    hashicorp/terraform-provider-tfe
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="hashicorp/tfe Terraform Provider - Contributor Guide" class="md-nav__button md-logo" aria-label="hashicorp/tfe Terraform Provider - Contributor Guide" data-md-component="logo">
+      
+  <img src="../images/hashicorp.png" alt="logo">
+
+    </a>
+    hashicorp/tfe Terraform Provider - Contributor Guide
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/hashicorp/terraform-provider-tfe" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.2.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc.--><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6zm-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3zm44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9zM244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8zM97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1zm-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7zm32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1zm-11.4-14.7c-1.6 1-1.6 3.6 0 5.9 1.6 2.3 4.3 3.3 5.6 2.3 1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2z"/></svg>
+  </div>
+  <div class="md-source__repository">
+    hashicorp/terraform-provider-tfe
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+      
+
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        Welcome
+      </a>
+    </li>
+  
+
+    
+      
+      
+      
+
+  
+  
+    
+  
+  
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+      
+      
+      
+      <input class="md-nav__toggle md-toggle " data-md-toggle="__nav_2" type="checkbox" id="__nav_2" checked>
+      
+      
+      
+        <label class="md-nav__link" for="__nav_2" tabindex="0" aria-expanded="true">
+          Contribute
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <nav class="md-nav" aria-label="Contribute" data-md-level="1">
+        <label class="md-nav__title" for="__nav_2">
+          <span class="md-nav__icon md-icon"></span>
+          Contribute
+        </label>
+        <ul class="md-nav__list" data-md-scrollfix>
+          
+            
+              
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../development-environment/" class="md-nav__link">
+        Development Environment
+      </a>
+    </li>
+  
+
+            
+          
+            
+              
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../test-infrastructure/" class="md-nav__link">
+        Test Infrastructure
+      </a>
+    </li>
+  
+
+            
+          
+            
+              
+  
+  
+    
+  
+  
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+      
+      
+      
+      <input class="md-nav__toggle md-toggle " data-md-toggle="__nav_2_3" type="checkbox" id="__nav_2_3" checked>
+      
+      
+      
+        <label class="md-nav__link" for="__nav_2_3" tabindex="0" aria-expanded="true">
+          Contribution Guides
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <nav class="md-nav" aria-label="Contribution Guides" data-md-level="2">
+        <label class="md-nav__title" for="__nav_2_3">
+          <span class="md-nav__icon md-icon"></span>
+          Contribution Guides
+        </label>
+        <ul class="md-nav__list" data-md-scrollfix>
+          
+            
+              
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../new-resources/" class="md-nav__link">
+        New Resources
+      </a>
+    </li>
+  
+
+            
+          
+            
+              
+  
+  
+    
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" data-md-toggle="toc" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          Migrating to the Plugin Framework
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        Migrating to the Plugin Framework
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#how-the-provider-is-put-together" class="md-nav__link">
+    How the provider is put together
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-is-left" class="md-nav__link">
+    What is left
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rules" class="md-nav__link">
+    Rules
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#before-your-first-migration" class="md-nav__link">
+    Before your first migration
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#process" class="md-nav__link">
+    Process
+  </a>
+  
+    <nav class="md-nav" aria-label="Process">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#step-1-gather-facts-about-the-resource" class="md-nav__link">
+    Step 1: Gather facts about the resource
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#step-2-fill-gaps-in-the-existing-tests" class="md-nav__link">
+    Step 2: Fill gaps in the existing tests
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#step-3-write-the-migration-tests" class="md-nav__link">
+    Step 3: Write the migration tests
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#step-4-implement" class="md-nav__link">
+    Step 4: Implement
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#step-5-verify" class="md-nav__link">
+    Step 5: Verify
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#step-6-open-the-pull-request" class="md-nav__link">
+    Step 6: Open the pull request
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sdkv2-to-framework-mapping" class="md-nav__link">
+    SDKv2 to framework mapping
+  </a>
+  
+    <nav class="md-nav" aria-label="SDKv2 to framework mapping">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#schema" class="md-nav__link">
+    Schema
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#behavior" class="md-nav__link">
+    Behavior
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#null-and-zero-values" class="md-nav__link">
+    Null and zero values
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#state-upgrades" class="md-nav__link">
+    State upgrades
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#data-sources" class="md-nav__link">
+    Data sources
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#when-a-migration-test-shows-a-difference" class="md-nav__link">
+    When a migration test shows a difference
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#review-checklist" class="md-nav__link">
+    Review checklist
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+            
+          
+            
+              
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../testing/" class="md-nav__link">
+        Testing
+      </a>
+    </li>
+  
+
+            
+          
+            
+              
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../beta/" class="md-nav__link">
+        Introducing Beta Features
+      </a>
+    </li>
+  
+
+            
+          
+            
+              
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../debugging/" class="md-nav__link">
+        Debugging
+      </a>
+    </li>
+  
+
+            
+          
+            
+              
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backwards-compatibility/" class="md-nav__link">
+        Backwards Compatibility
+      </a>
+    </li>
+  
+
+            
+          
+        </ul>
+      </nav>
+    </li>
+  
+
+            
+          
+            
+              
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../writing-acceptance-tests/" class="md-nav__link">
+        Acceptance Tests
+      </a>
+    </li>
+  
+
+            
+          
+            
+              
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../changelog-process/" class="md-nav__link">
+        Changelog Process
+      </a>
+    </li>
+  
+
+            
+          
+        </ul>
+      </nav>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#how-the-provider-is-put-together" class="md-nav__link">
+    How the provider is put together
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-is-left" class="md-nav__link">
+    What is left
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rules" class="md-nav__link">
+    Rules
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#before-your-first-migration" class="md-nav__link">
+    Before your first migration
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#process" class="md-nav__link">
+    Process
+  </a>
+  
+    <nav class="md-nav" aria-label="Process">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#step-1-gather-facts-about-the-resource" class="md-nav__link">
+    Step 1: Gather facts about the resource
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#step-2-fill-gaps-in-the-existing-tests" class="md-nav__link">
+    Step 2: Fill gaps in the existing tests
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#step-3-write-the-migration-tests" class="md-nav__link">
+    Step 3: Write the migration tests
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#step-4-implement" class="md-nav__link">
+    Step 4: Implement
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#step-5-verify" class="md-nav__link">
+    Step 5: Verify
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#step-6-open-the-pull-request" class="md-nav__link">
+    Step 6: Open the pull request
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sdkv2-to-framework-mapping" class="md-nav__link">
+    SDKv2 to framework mapping
+  </a>
+  
+    <nav class="md-nav" aria-label="SDKv2 to framework mapping">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#schema" class="md-nav__link">
+    Schema
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#behavior" class="md-nav__link">
+    Behavior
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#null-and-zero-values" class="md-nav__link">
+    Null and zero values
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#state-upgrades" class="md-nav__link">
+    State upgrades
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#data-sources" class="md-nav__link">
+    Data sources
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#when-a-migration-test-shows-a-difference" class="md-nav__link">
+    When a migration test shows a difference
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#review-checklist" class="md-nav__link">
+    Review checklist
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+  
+  
+
+
+
+<h1 id="migrating-resources-from-sdkv2-to-the-plugin-framework">Migrating Resources from SDKv2 to the Plugin Framework<a class="headerlink" href="#migrating-resources-from-sdkv2-to-the-plugin-framework" title="Permanent link">#</a></h1>
+<p>The provider still serves some resources and data sources with
+<a href="https://developer.hashicorp.com/terraform/plugin/sdkv2">terraform-plugin-sdk/v2</a>.
+We are moving them to the
+<a href="https://developer.hashicorp.com/terraform/plugin/framework">Plugin Framework</a>
+one at a time. This page is the process for migrating one of them. It is
+written to be followed step by step, by a person or by a coding agent.</p>
+<p>The goal of every migration is that <strong>nobody using the provider can tell it
+happened</strong>: the same configuration is valid, plans for existing state are
+empty, state values are unchanged, import IDs and resource identity still
+work.</p>
+<h2 id="how-the-provider-is-put-together">How the provider is put together<a class="headerlink" href="#how-the-provider-is-put-together" title="Permanent link">#</a></h2>
+<ul>
+<li><code>main.go</code> serves the provider over plugin protocol v6. The SDKv2 provider
+  (<code>internal/provider/provider.go</code>) is upgraded from protocol v5 with
+  <code>tf5to6server</code> and combined with the framework provider
+  (<code>internal/provider/provider_next.go</code>) by <code>tf6muxserver</code>.</li>
+<li>A resource lives in exactly one of them. Migrating moves it from
+  <code>ResourcesMap</code> / <code>DataSourcesMap</code> in <code>provider.go</code> to <code>Resources()</code> /
+  <code>DataSources()</code> in <code>provider_next.go</code>.</li>
+<li>Acceptance tests use <code>testAccMuxedProviders</code>
+  (<code>internal/provider/provider_test.go</code>), which serves both, so existing tests
+  run against whichever implementation is registered.</li>
+</ul>
+<h2 id="what-is-left">What is left<a class="headerlink" href="#what-is-left" title="Permanent link">#</a></h2>
+<p><code>internal/provider/sdkv2_inventory_test.go</code> lists every resource and data
+source still on SDKv2. <code>TestSDKv2Inventory</code> fails if one is added to the SDKv2
+provider, and fails if one is removed without removing it from the list.</p>
+<h2 id="rules">Rules<a class="headerlink" href="#rules" title="Permanent link">#</a></h2>
+<p>These come from HashiCorp's
+<a href="https://developer.hashicorp.com/terraform/plugin/framework/migrating">migration guide</a>
+and this repository's history.</p>
+<ol>
+<li><strong>Configuration must not change.</strong> Breaking changes are only allowed in a
+   major release. If a faithful migration is not possible, stop and raise it
+   with the team instead of changing behavior.</li>
+<li><strong>Tests first.</strong> Make sure the SDKv2 implementation is well tested, and
+   write the migration tests before writing framework code.</li>
+<li><strong>Nested blocks stay blocks.</strong> Use <code>ListNestedBlock</code> / <code>SetNestedBlock</code>,
+   never nested attributes. Nested attributes change the HCL syntax users
+   write (<code>foo { }</code> becomes <code>foo = { }</code>).</li>
+<li><strong>Keep import IDs, resource identity, and the schema version.</strong></li>
+<li><strong>Don't change the API client in the same PR.</strong> If the SDKv2 code uses
+   go-tfe v1 (<code>config.Client</code>), the framework code does too; moving to
+   go-tfe v2 (<code>config.ClientV2</code>) is a separate change.</li>
+<li><strong>One resource or data source per PR.</strong> Keep the file name.</li>
+</ol>
+<h2 id="before-your-first-migration">Before your first migration<a class="headerlink" href="#before-your-first-migration" title="Permanent link">#</a></h2>
+<p>Read these once:</p>
+<ul>
+<li><a href="https://developer.hashicorp.com/terraform/plugin/framework/migrating">Migrating overview</a>,
+  <a href="https://developer.hashicorp.com/terraform/plugin/framework/migrating/benefits">Benefits</a>
+  (feature comparison), and
+  <a href="https://developer.hashicorp.com/terraform/plugin/framework/migrating/testing">Testing</a></li>
+<li><a href="https://developer.hashicorp.com/terraform/plugin/framework/resources/plan-modification">Plan modification</a>
+  — the order in which defaults, unknown values, and modifiers are applied
+  explains most unexpected plans.</li>
+<li><a href="https://developer.hashicorp.com/terraform/plugin/framework/handling-data/types">Types</a>
+  — null and unknown values, which SDKv2 did not have.</li>
+</ul>
+<p>And look at these in this repository:</p>
+<table>
+<thead>
+<tr>
+<th>Example</th>
+<th>What it shows</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>resource_tfe_variable.go</code>, <code>TestAccTFEVariable_rewrite</code></td>
+<td>A completed SDKv2 migration with a state upgrader, resource identity, and import by legacy ID or identity</td>
+</tr>
+<tr>
+<td>commit <code>aa0e599b</code> (tfe_project)</td>
+<td>A full migration PR</td>
+</tr>
+<tr>
+<td><code>resource_tfe_registry_provider.go</code></td>
+<td>Provider default organization with <code>ModifyPlan</code> and <code>modifyPlanForDefaultOrganizationChange</code></td>
+</tr>
+<tr>
+<td><code>resource_tfe_ssh_key.go</code></td>
+<td>A small framework resource; write-only attributes</td>
+</tr>
+<tr>
+<td><code>identity_upgrade_test.go</code></td>
+<td>Unit tests for identity upgraders</td>
+</tr>
+</tbody>
+</table>
+<p>Look up other topics as you need them:
+<a href="https://developer.hashicorp.com/terraform/plugin/framework/resources/import">import</a>,
+<a href="https://developer.hashicorp.com/terraform/plugin/framework/resources/identity">identity</a>,
+<a href="https://developer.hashicorp.com/terraform/plugin/framework/resources/state-upgrade">state upgrade</a>,
+<a href="https://developer.hashicorp.com/terraform/plugin/framework/resources/default">defaults</a>,
+<a href="https://developer.hashicorp.com/terraform/plugin/framework/validation">validation</a>,
+<a href="https://developer.hashicorp.com/terraform/plugin/framework/resources/timeouts">timeouts</a>,
+<a href="https://developer.hashicorp.com/terraform/plugin/framework/resources/write-only-arguments">write-only arguments</a>,
+<a href="https://developer.hashicorp.com/terraform/plugin/framework/handling-data/custom-types">custom types</a>.
+Older versions of the migration guide had side-by-side SDKv2 / framework
+examples for each topic, e.g.
+<a href="https://developer.hashicorp.com/terraform/plugin/framework/v1.15.x/migrating">v1.15.x</a>.</p>
+<h2 id="process">Process<a class="headerlink" href="#process" title="Permanent link">#</a></h2>
+<p>Each step ends with something to record in the pull request description.
+Run only the tests for the resource you are migrating; the full suite is
+slow.</p>
+<div class="highlight"><pre><span></span><code><span class="nv">TF_ACC</span><span class="o">=</span><span class="m">1</span><span class="w"> </span>go<span class="w"> </span><span class="nb">test</span><span class="w"> </span>./internal/provider<span class="w"> </span>-run<span class="w"> </span><span class="s1">&#39;TestAccTFERunTrigger&#39;</span><span class="w"> </span>-v<span class="w"> </span>-timeout<span class="w"> </span>60m
+</code></pre></div>
+<h3 id="step-1-gather-facts-about-the-resource">Step 1: Gather facts about the resource<a class="headerlink" href="#step-1-gather-facts-about-the-resource" title="Permanent link">#</a></h3>
+<p>Start the PR description with what the SDKv2 resource does. For
+<code>tfe_run_trigger</code> in <code>resource_tfe_run_trigger.go</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">f</span><span class="o">=</span>internal/provider/resource_tfe_run_trigger.go
+grep<span class="w"> </span>-n<span class="w"> </span><span class="s1">&#39;SchemaVersion\|StateUpgraders&#39;</span><span class="w"> </span><span class="nv">$f</span><span class="w">                </span><span class="c1"># state upgrades</span>
+grep<span class="w"> </span>-n<span class="w"> </span><span class="s1">&#39;Identity:&#39;</span><span class="w"> </span><span class="nv">$f</span><span class="w">                                     </span><span class="c1"># resource identity</span>
+grep<span class="w"> </span>-n<span class="w"> </span><span class="s1">&#39;CustomizeDiff&#39;</span><span class="w"> </span><span class="nv">$f</span><span class="w">                                 </span><span class="c1"># plan customization</span>
+grep<span class="w"> </span>-n<span class="w"> </span><span class="s1">&#39;Importer&#39;</span><span class="w"> </span>-A3<span class="w"> </span><span class="nv">$f</span><span class="w">                                  </span><span class="c1"># import</span>
+grep<span class="w"> </span>-n<span class="w"> </span><span class="s1">&#39;Timeouts&#39;</span><span class="w"> </span><span class="nv">$f</span><span class="w">                                      </span><span class="c1"># timeouts</span>
+grep<span class="w"> </span>-n<span class="w"> </span><span class="s1">&#39;organization&#39;</span><span class="w"> </span><span class="nv">$f</span><span class="w">                                  </span><span class="c1"># provider default organization?</span>
+grep<span class="w"> </span>-n<span class="w"> </span><span class="s1">&#39;ForceNew\|Default:\|DiffSuppressFunc\|StateFunc\|ValidateFunc\|ConflictsWith\|ExactlyOneOf\|MaxItems\|Sensitive\|Deprecated&#39;</span><span class="w"> </span><span class="nv">$f</span>
+grep<span class="w"> </span>-c<span class="w"> </span><span class="s1">&#39;^func TestAcc&#39;</span><span class="w"> </span><span class="si">${</span><span class="nv">f</span><span class="p">%.go</span><span class="si">}</span>_test.go<span class="w">                   </span><span class="c1"># existing tests</span>
+</code></pre></div>
+<p>These greps are a starting point, not a complete inventory: they miss
+anything defined in a shared helper and definitions that span several lines.
+Read the resource file and every helper it calls (schema builders,
+<code>CustomizeDiff</code> functions, shared validators) before filling in the table.</p>
+<p>Then describe, attribute by attribute: type, required / optional / computed,
+default, forces replacement, sensitive, deprecated, validation, diff
+suppression, normalization. For the resource: every accepted import ID
+format, what Read does when the object no longer exists, what
+<code>CustomizeDiff</code> does, and any state upgraders.</p>
+<p><strong>Record:</strong> the facts and the attribute table.</p>
+<h3 id="step-2-fill-gaps-in-the-existing-tests">Step 2: Fill gaps in the existing tests<a class="headerlink" href="#step-2-fill-gaps-in-the-existing-tests" title="Permanent link">#</a></h3>
+<p>With the SDKv2 code still in place, add acceptance tests for anything the
+existing tests don't cover:</p>
+<ul>
+<li>every optional attribute both set and unset</li>
+<li>updates that happen in place and updates that replace the resource</li>
+<li>import with each accepted ID format</li>
+<li>the object being deleted outside Terraform</li>
+<li><code>organization</code> taken from the provider configuration, if supported</li>
+</ul>
+<p><strong>Record:</strong> the targeted test run passing against the SDKv2 implementation.</p>
+<h3 id="step-3-write-the-migration-tests">Step 3: Write the migration tests<a class="headerlink" href="#step-3-write-the-migration-tests" title="Permanent link">#</a></h3>
+<p><code>testAccFrameworkMigrationSteps</code>
+(<code>internal/provider/framework_migration_helpers_test.go</code>) returns two steps:</p>
+<ol>
+<li>Apply the configuration with a released provider version, where the
+   resource is still SDKv2, and record the state of every resource of the
+   given type.</li>
+<li>Apply the same configuration with the code in this repository. The plan
+   must be empty, and the state of those resources (attribute values, schema
+   version, identity) must equal step 1's. The comparison uses
+   <code>terraform show -json</code>, so <code>""</code> and <code>null</code> are different.</li>
+</ol>
+<div class="highlight"><pre><span></span><code><span class="kd">func</span><span class="w"> </span><span class="nx">TestAccTFERunTrigger_frameworkMigration</span><span class="p">(</span><span class="nx">t</span><span class="w"> </span><span class="o">*</span><span class="nx">testing</span><span class="p">.</span><span class="nx">T</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nx">rInt</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="nx">rand</span><span class="p">.</span><span class="nx">New</span><span class="p">(</span><span class="nx">rand</span><span class="p">.</span><span class="nx">NewSource</span><span class="p">(</span><span class="nx">time</span><span class="p">.</span><span class="nx">Now</span><span class="p">().</span><span class="nx">UnixNano</span><span class="p">())).</span><span class="nx">Int</span><span class="p">()</span>
+
+<span class="w">    </span><span class="nx">resource</span><span class="p">.</span><span class="nx">Test</span><span class="p">(</span><span class="nx">t</span><span class="p">,</span><span class="w"> </span><span class="nx">resource</span><span class="p">.</span><span class="nx">TestCase</span><span class="p">{</span>
+<span class="w">        </span><span class="nx">PreCheck</span><span class="p">:</span><span class="w"> </span><span class="kd">func</span><span class="p">()</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">testAccPreCheck</span><span class="p">(</span><span class="nx">t</span><span class="p">)</span><span class="w"> </span><span class="p">},</span>
+<span class="w">        </span><span class="nx">Steps</span><span class="p">:</span><span class="w">    </span><span class="nx">testAccFrameworkMigrationSteps</span><span class="p">(</span><span class="nx">t</span><span class="p">,</span><span class="w"> </span><span class="s">&quot;tfe_run_trigger&quot;</span><span class="p">,</span><span class="w"> </span><span class="s">&quot;0.82.0&quot;</span><span class="p">,</span><span class="w"> </span><span class="nx">testAccTFERunTrigger_basic</span><span class="p">(</span><span class="nx">rInt</span><span class="p">)),</span>
+<span class="w">    </span><span class="p">})</span>
+<span class="p">}</span>
+</code></pre></div>
+<p>The version is written directly in each test. Use the latest release at the
+time of the migration, which is the last release where the resource was
+SDKv2, and never change it afterward; otherwise the test stops proving
+anything.</p>
+<p>The pinned release is the baseline for users upgrading from the last SDKv2
+release, so it stays fixed even as the resource keeps changing. If a later
+change alters the state those users end up with (a new computed attribute, a
+changed default, a new identity), the migration test is expected to fail.
+Handle the change deliberately, with a state upgrader or a commented
+<code>withIgnoredAttributes</code> for a genuinely new attribute, rather than bumping
+the pinned version.</p>
+<p>If the pinned release predates resource identity for the resource, identity
+is not compared: there is no identity in the SDKv2 state for users to lose.</p>
+<p>Write one test per meaningfully different configuration:</p>
+<ul>
+<li>only required arguments</li>
+<li>every argument set, nested blocks populated</li>
+<li>optional arguments with defaults left out</li>
+<li>empty collections versus omitted collections</li>
+<li><code>organization</code> from the provider configuration, if supported</li>
+<li>each state version, if the resource has state upgraders: add a test pinned
+  to an older release that wrote that version, with a configuration valid
+  for that release</li>
+</ul>
+<p><code>withIgnoredAttributes</code> leaves attributes out of the state comparison. Use it
+only for values that change between two reads of the same object, or for
+attributes added after an older pinned release. Comment every use, and list
+each one with its reason in the PR description.</p>
+<p>Append more steps where useful: an update after the migration, or an import.</p>
+<p><strong>Record:</strong> the new tests passing (they pass trivially before Step 4).</p>
+<h3 id="step-4-implement">Step 4: Implement<a class="headerlink" href="#step-4-implement" title="Permanent link">#</a></h3>
+<ol>
+<li>Replace the contents of the resource file with a framework resource. Use
+   the <a href="#sdkv2-to-framework-mapping">mapping</a> below and the examples above.
+   Typical structure: <code>New&lt;Name&gt;Resource()</code>, a resource struct holding
+   <code>config ConfiguredClient</code>, a model struct with <code>tfsdk</code> tags, then
+   <code>Metadata</code>, <code>Schema</code>, <code>Configure</code>, <code>Create</code>, <code>Read</code>, <code>Update</code>, <code>Delete</code>,
+   <code>ImportState</code>, and as needed <code>ModifyPlan</code>, <code>ConfigValidators</code>,
+   <code>UpgradeState</code>, <code>IdentitySchema</code>, <code>UpgradeIdentity</code>.</li>
+<li>Add a <code>var _ resource.ResourceWith... = &amp;resourceTFE&lt;Name&gt;{}</code> assertion
+   for every interface the resource implements.</li>
+<li>Remove the resource from <code>ResourcesMap</code> in <code>provider.go</code>, register it in
+   <code>provider_next.go</code>, and remove it from the list in
+   <code>sdkv2_inventory_test.go</code>.</li>
+<li>Unit-test logic that doesn't need the API: mapping API objects to the
+   model, <code>ModifyPlan</code> decisions, state and identity upgraders.</li>
+<li>Remove SDKv2 helpers that nothing else uses anymore.</li>
+</ol>
+<div class="highlight"><pre><span></span><code>go<span class="w"> </span>build<span class="w"> </span>./...<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>make<span class="w"> </span>fmt<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>make<span class="w"> </span>lint
+go<span class="w"> </span><span class="nb">test</span><span class="w"> </span>./internal/provider<span class="w"> </span>-run<span class="w"> </span><span class="s1">&#39;TestSDKv2Inventory|&lt;your unit tests&gt;&#39;</span><span class="w"> </span>-count<span class="o">=</span><span class="m">1</span>
+</code></pre></div>
+<p><strong>Record:</strong> build, lint, and unit tests passing.</p>
+<h3 id="step-5-verify">Step 5: Verify<a class="headerlink" href="#step-5-verify" title="Permanent link">#</a></h3>
+<ol>
+<li><strong>Acceptance tests.</strong> Run the targeted tests. All existing tests and the
+   migration tests must pass.</li>
+<li>
+<p><strong>Schema comparison.</strong></p>
+<div class="highlight"><pre><span></span><code>scripts/schema-diff.sh<span class="w"> </span>tfe_run_trigger
+</code></pre></div>
+<p>This compares the schema Terraform sees at the commit your branch started
+from with your working tree: attribute types and flags, descriptions,
+blocks, schema version, and resource identity. It must report no
+unexpected differences. The one known framework difference is that
+blocks no longer report <code>max_items</code> / <code>min_items</code> (a size validator
+enforces the limit instead); allow it explicitly:</p>
+<div class="highlight"><pre><span></span><code>scripts/schema-diff.sh<span class="w"> </span>--allow<span class="w"> </span><span class="s1">&#39;resource.tfe_team.block.organization_access.max_items=1-&gt;0&#39;</span><span class="w"> </span>tfe_team
+</code></pre></div>
+<p>The schema doesn't include replacement behavior, defaults, validation,
+or diff suppression. The migration tests and review cover those.
+3. <strong>Manual check.</strong> In a scratch directory, apply a configuration with the
+   released provider, then switch to your build (<code>eval $(make devoverride)</code>,
+   see <a href="../development-environment/">development environment</a>), and run
+   <code>terraform plan</code> (expect no changes), <code>terraform import</code> into a fresh
+   state (expect no changes after), and <code>terraform destroy</code>.
+4. <strong>Docs.</strong> Regenerate the docs and confirm nothing changed unexpectedly.</p>
+</li>
+</ol>
+<p><strong>Record:</strong> test output, <code>schema-diff.sh</code> output, and what you checked
+manually.</p>
+<h3 id="step-6-open-the-pull-request">Step 6: Open the pull request<a class="headerlink" href="#step-6-open-the-pull-request" title="Permanent link">#</a></h3>
+<ul>
+<li>Add a <code>NOTES</code> changelog entry with <code>npx changie new</code>, e.g. "<code>r/tfe_run_trigger</code>:
+  migrated to the plugin framework. No changes in behavior are expected."
+  (<a href="../changelog-process/">changelog process</a>)</li>
+<li>Fill in the PR description from the steps above.</li>
+<li>Ask for review against the <a href="#review-checklist">review checklist</a>.</li>
+</ul>
+<h2 id="sdkv2-to-framework-mapping">SDKv2 to framework mapping<a class="headerlink" href="#sdkv2-to-framework-mapping" title="Permanent link">#</a></h2>
+<h3 id="schema">Schema<a class="headerlink" href="#schema" title="Permanent link">#</a></h3>
+<table>
+<thead>
+<tr>
+<th>SDKv2</th>
+<th>Framework</th>
+<th>Watch out for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>TypeString</code>, <code>TypeBool</code>, <code>TypeInt</code>, <code>TypeFloat</code></td>
+<td><code>StringAttribute</code>, <code>BoolAttribute</code>, <code>Int64Attribute</code>, <code>Float64Attribute</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>TypeList</code> / <code>TypeSet</code> / <code>TypeMap</code> of primitives</td>
+<td><code>ListAttribute</code> / <code>SetAttribute</code> / <code>MapAttribute</code> with <code>ElementType</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>TypeList</code> / <code>TypeSet</code> with <code>Elem: &amp;schema.Resource{}</code></td>
+<td><code>ListNestedBlock</code> / <code>SetNestedBlock</code> under <code>Blocks</code></td>
+<td>Must stay a block</td>
+</tr>
+<tr>
+<td><code>MaxItems</code> / <code>MinItems</code> on a block</td>
+<td><code>listvalidator.SizeAtMost</code> / <code>SizeAtLeast</code></td>
+<td>Shows in <code>schema-diff.sh</code> as <code>max_items 1 -&gt; 0</code>; allow it</td>
+</tr>
+<tr>
+<td><code>Default</code></td>
+<td><code>Default: stringdefault.StaticString(...)</code> etc.</td>
+<td>The attribute must also be <code>Computed</code></td>
+</tr>
+<tr>
+<td><code>ForceNew</code></td>
+<td><code>RequiresReplace()</code> plan modifier</td>
+<td>For optional + computed, <code>RequiresReplaceIfConfigured()</code> may match SDKv2 better</td>
+</tr>
+<tr>
+<td>Optional + Computed</td>
+<td>Optional + Computed, plus <code>UseStateForUnknown()</code> if the value doesn't change on update</td>
+<td>Without it, every update shows <code>(known after apply)</code></td>
+</tr>
+<tr>
+<td><code>ValidateFunc</code></td>
+<td><code>Validators</code> (terraform-plugin-framework-validators)</td>
+<td>Error messages may change; check tests that match them</td>
+</tr>
+<tr>
+<td><code>ConflictsWith</code>, <code>ExactlyOneOf</code>, <code>AtLeastOneOf</code>, <code>RequiredWith</code></td>
+<td>Attribute validators or <code>ConfigValidators()</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>DiffSuppressFunc</code></td>
+<td>Custom type with semantic equality, or a plan modifier</td>
+<td>No direct equivalent; test the suppressed case</td>
+</tr>
+<tr>
+<td><code>StateFunc</code></td>
+<td>Normalize before writing state, or a custom type</td>
+<td>State must hold the same normalized value</td>
+</tr>
+<tr>
+<td><code>Sensitive</code>, <code>Deprecated</code></td>
+<td><code>Sensitive</code>, <code>DeprecationMessage</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>Description</code></td>
+<td><code>Description</code></td>
+<td>Keep the text identical; docs are generated from it</td>
+</tr>
+<tr>
+<td><code>Timeouts</code></td>
+<td><code>terraform-plugin-framework-timeouts</code>, as a block</td>
+<td></td>
+</tr>
+<tr>
+<td><code>Identity</code></td>
+<td><code>IdentitySchema</code>, <code>UpgradeIdentity</code></td>
+<td>Names, types, import flags, and version must match</td>
+</tr>
+<tr>
+<td><code>SchemaVersion</code> + <code>StateUpgraders</code></td>
+<td><code>Version</code> + <code>UpgradeState</code></td>
+<td>See below</td>
+</tr>
+</tbody>
+</table>
+<h3 id="behavior">Behavior<a class="headerlink" href="#behavior" title="Permanent link">#</a></h3>
+<table>
+<thead>
+<tr>
+<th>SDKv2</th>
+<th>Framework</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>meta.(ConfiguredClient)</code></td>
+<td>Save <code>req.ProviderData.(ConfiguredClient)</code> in <code>Configure</code> (it can be nil)</td>
+</tr>
+<tr>
+<td><code>d.Get</code>, <code>d.GetOk</code></td>
+<td>Read the plan or state into the model; check <code>IsNull()</code> / <code>IsUnknown()</code></td>
+</tr>
+<tr>
+<td><code>d.HasChange</code></td>
+<td>Compare plan and state values in <code>Update</code></td>
+</tr>
+<tr>
+<td><code>d.Set</code>, <code>d.SetId</code></td>
+<td>Fill the model and <code>resp.State.Set</code></td>
+</tr>
+<tr>
+<td><code>d.SetId("")</code> in Read</td>
+<td><code>resp.State.RemoveResource(ctx)</code></td>
+</tr>
+<tr>
+<td>Returning an error</td>
+<td><code>resp.Diagnostics.AddError(summary, detail)</code>, then return</td>
+</tr>
+<tr>
+<td><code>CustomizeDiff</code></td>
+<td><code>ModifyPlan</code>; handle create (<code>req.State.Raw.IsNull()</code>) and destroy (<code>req.Plan.Raw.IsNull()</code>)</td>
+</tr>
+<tr>
+<td><code>customdiff.ForceNewIf</code></td>
+<td><code>RequiresReplaceIf</code>, or <code>resp.RequiresReplace</code> in <code>ModifyPlan</code></td>
+</tr>
+<tr>
+<td><code>SetNewComputed</code></td>
+<td>Set the attribute to unknown in <code>resp.Plan</code></td>
+</tr>
+<tr>
+<td>Custom <code>Importer</code></td>
+<td><code>ImportState</code>; accept every ID format the SDKv2 version accepted</td>
+</tr>
+</tbody>
+</table>
+<h3 id="null-and-zero-values">Null and zero values<a class="headerlink" href="#null-and-zero-values" title="Permanent link">#</a></h3>
+<p>SDKv2 has no null for simple types: an unset optional string is stored as
+<code>""</code>, a bool as <code>false</code>, a number as <code>0</code>. The framework stores null. If Read
+now writes null where SDKv2 wrote <code>""</code>, the migration test's state comparison
+fails, and users' expressions that use the value can break. Make Read write
+what SDKv2 wrote for the same API response. The state comparison failure
+tells you which attribute to look at.</p>
+<h3 id="state-upgrades">State upgrades<a class="headerlink" href="#state-upgrades" title="Permanent link">#</a></h3>
+<ul>
+<li>Set <code>Version</code> to the SDKv2 <code>SchemaVersion</code>.</li>
+<li>Add an upgrader for <strong>every</strong> older version. Each one must produce the
+  current version directly; the framework doesn't chain them.</li>
+<li>Describe the old schema with <code>PriorSchema</code> and read it into a model, as in
+  <code>resource_tfe_variable.go</code>. Port the logic from the existing SDKv2
+  upgraders (<code>resource_tfe_workspace_migrate.go</code>,
+  <code>resource_tfe_team_access_migrate.go</code>).</li>
+<li>Write the whole new state; nothing is copied for you, and unknown values
+  are errors.</li>
+</ul>
+<h3 id="data-sources">Data sources<a class="headerlink" href="#data-sources" title="Permanent link">#</a></h3>
+<p>The process is the same, with <code>datasource.DataSource</code> and <code>DataSources()</code> in
+<code>provider_next.go</code>. Data sources have no prior state, so for the migration
+test, pass the data source's value through a managed resource and pass
+<code>"terraform_data"</code> as the resource type:</p>
+<div class="highlight"><pre><span></span><code>data &quot;tfe_slug&quot; &quot;test&quot; { ... }
+resource &quot;terraform_data&quot; &quot;test&quot; { input = data.tfe_slug.test }
+</code></pre></div>
+<p>Computed-only nested lists may become <code>ListNestedAttribute{Computed: true}</code>,
+since users never write them in configuration; anything configurable stays a
+block.</p>
+<h2 id="when-a-migration-test-shows-a-difference">When a migration test shows a difference<a class="headerlink" href="#when-a-migration-test-shows-a-difference" title="Permanent link">#</a></h2>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>Likely cause</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Plan shows <code>(known after apply)</code> on update</td>
+<td>Optional + computed attribute missing <code>UseStateForUnknown()</code></td>
+</tr>
+<tr>
+<td>State comparison shows <code>"" -&gt; &lt;nil&gt;</code>, <code>false -&gt; &lt;nil&gt;</code>, <code>[] -&gt; &lt;nil&gt;</code></td>
+<td>Read writes null where SDKv2 wrote a zero value</td>
+</tr>
+<tr>
+<td>Plan shows a change SDKv2 suppressed</td>
+<td><code>DiffSuppressFunc</code> or <code>StateFunc</code> not reproduced</td>
+</tr>
+<tr>
+<td>Plan modifier inside a list or set block sees the wrong prior value</td>
+<td>The framework matches list/set elements to prior state by position, not by content; removing or reordering elements shifts them</td>
+</tr>
+<tr>
+<td>Plan wants to replace the resource</td>
+<td><code>RequiresReplace</code> on an attribute that wasn't <code>ForceNew</code>, or a default that differs</td>
+</tr>
+<tr>
+<td>"Provider produced inconsistent result"</td>
+<td><code>Create</code> / <code>Update</code> wrote a value different from the plan</td>
+</tr>
+<tr>
+<td>Identity differs</td>
+<td>Identity schema or the values written in Read/Create changed</td>
+</tr>
+</tbody>
+</table>
+<h2 id="review-checklist">Review checklist<a class="headerlink" href="#review-checklist" title="Permanent link">#</a></h2>
+<ul>
+<li>[ ] Facts and attribute table in the PR description match the SDKv2 code.</li>
+<li>[ ] Every SDKv2 attribute exists with the same type and flags; blocks are
+      still blocks.</li>
+<li>[ ] Defaults, replacement behavior, sensitive, and deprecation match.</li>
+<li>[ ] Optional + computed attributes use <code>UseStateForUnknown()</code> only where
+      the value doesn't change on update.</li>
+<li>[ ] Read writes the same values as SDKv2 for the same API response.</li>
+<li>[ ] Update writes state equal to the plan.</li>
+<li>[ ] <code>CustomizeDiff</code>, diff suppression, and normalization are reproduced
+      and tested.</li>
+<li>[ ] Read removes the resource from state in the same cases as SDKv2.</li>
+<li>[ ] Every import ID format still works; identity is unchanged.</li>
+<li>[ ] Every older state version has an upgrader.</li>
+<li>[ ] Migration tests cover the configurations in Step 3; every
+      <code>withIgnoredAttributes</code> is listed in the PR description with its
+      reason.</li>
+<li>[ ] No test was loosened to make it pass, including by ignoring
+      attributes in the migration tests.</li>
+<li>[ ] <code>schema-diff.sh</code> output is clean; every <code>--allow</code> is a block size
+      limit replaced by a validator.</li>
+<li>[ ] Removed from <code>provider.go</code> and <code>sdkv2_inventory_test.go</code>, registered in
+      <code>provider_next.go</code>.</li>
+<li>[ ] The API client (go-tfe v1 / v2) didn't change.</li>
+<li>[ ] Changelog entry; docs regenerated without unexpected changes.</li>
+</ul>
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var tab,labels=set.querySelector(".tabbed-labels");for(tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      HashiCorp
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    <script id="__config" type="application/json">{"base": "..", "features": ["navigation.instant", "content.tabs.link"], "search": "../assets/javascripts/workers/search.e5c33ebb.min.js", "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.51d95adb.min.js"></script>
+      
+    
+  </body>
+</html>
