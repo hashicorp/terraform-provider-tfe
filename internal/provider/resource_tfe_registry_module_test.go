@@ -16,6 +16,7 @@ import (
 	"github.com/hashicorp/go-tfe"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/statecheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
@@ -2332,4 +2333,140 @@ resource "tfe_registry_module" "foobar" {
 		rInt,
 		envGithubToken,
 		identifier)
+}
+
+func testAccTFERegistryModuleImportThenPlanSteps(
+	t *testing.T,
+	rInt int,
+	importProviders map[string]resource.ExternalProvider,
+	importID func(orgName, moduleID string) string,
+) []resource.TestStep {
+	t.Helper()
+
+	orgName := fmt.Sprintf("tst-terraform-%d", rInt)
+	config := testAccTFERegistryModule_privateRMWithoutRegistryName(rInt)
+	var moduleID string
+
+	importStep := resource.TestStep{
+		Config:             config,
+		ResourceName:       "tfe_registry_module.foobar",
+		ImportState:        true,
+		ImportStatePersist: true,
+		ImportStateIdFunc: func(*terraform.State) (string, error) {
+			return importID(orgName, moduleID), nil
+		},
+	}
+	if importProviders != nil {
+		importStep.ExternalProviders = importProviders
+	} else {
+		importStep.ProtoV6ProviderFactories = testAccMuxedProviders
+	}
+
+	expectCanonicalIdentity := statecheck.ExpectIdentity("tfe_registry_module.foobar", map[string]knownvalue.Check{
+		"id":              knownvalue.NotNull(),
+		"hostname":        knownvalue.StringExact(os.Getenv("TFE_HOSTNAME")),
+		"organization":    knownvalue.StringExact(orgName),
+		"registry_name":   knownvalue.StringExact(string(tfe.PrivateRegistry)),
+		"namespace":       knownvalue.StringExact(orgName),
+		"name":            knownvalue.StringExact("test_module"),
+		"module_provider": knownvalue.StringExact("my_provider"),
+	})
+
+	return []resource.TestStep{
+		{
+			ProtoV6ProviderFactories: testAccMuxedProviders,
+			Config:                   config,
+			Check: func(s *terraform.State) error {
+				rs, ok := s.RootModule().Resources["tfe_registry_module.foobar"]
+				if !ok {
+					return fmt.Errorf("tfe_registry_module.foobar not found in state")
+				}
+				moduleID = rs.Primary.ID
+				return nil
+			},
+		},
+		{
+			ProtoV6ProviderFactories: testAccMuxedProviders,
+			Config: testAccTFERegistryModule_organizationOnly(rInt) + `
+removed {
+  from = tfe_registry_module.foobar
+  lifecycle {
+    destroy = false
+  }
+}
+`,
+		},
+		importStep,
+		{
+			ProtoV6ProviderFactories: testAccMuxedProviders,
+			Config:                   config,
+			ConfigPlanChecks: resource.ConfigPlanChecks{
+				PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+			},
+			ConfigStateChecks: []statecheck.StateCheck{expectCanonicalIdentity},
+		},
+		{
+			ProtoV6ProviderFactories: testAccMuxedProviders,
+			Config:                   config,
+			PlanOnly:                 true,
+		},
+		{
+			ProtoV6ProviderFactories: testAccMuxedProviders,
+			Config:                   config,
+			PlanOnly:                 true,
+		},
+	}
+}
+
+func testAccTFERegistryModule_organizationOnly(rInt int) string {
+	return fmt.Sprintf(`
+resource "tfe_organization" "foobar" {
+  name  = "tst-terraform-%d"
+  email = "admin@company.com"
+}
+`, rInt)
+}
+
+func TestAccTFERegistryModuleImport_deprecatedFormatThenPlan(t *testing.T) {
+	rInt := rand.New(rand.NewSource(time.Now().UnixNano())).Int()
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:     func() { testAccPreCheck(t) },
+		CheckDestroy: testAccCheckTFERegistryModuleDestroy,
+		Steps: testAccTFERegistryModuleImportThenPlanSteps(t, rInt, nil, func(orgName, moduleID string) string {
+			return fmt.Sprintf("%s/test_module/my_provider/%s", orgName, moduleID)
+		}),
+	})
+}
+
+func TestAccTFERegistryModuleImport_nonCanonicalOrganizationCaseThenPlan(t *testing.T) {
+	rInt := rand.New(rand.NewSource(time.Now().UnixNano())).Int()
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:     func() { testAccPreCheck(t) },
+		CheckDestroy: testAccCheckTFERegistryModuleDestroy,
+		Steps: testAccTFERegistryModuleImportThenPlanSteps(t, rInt, nil, func(orgName, moduleID string) string {
+			upper := strings.ToUpper(orgName)
+			return fmt.Sprintf("%s/private/%s/test_module/my_provider/%s", upper, upper, moduleID)
+		}),
+	})
+}
+
+// Provider 0.84.0 stores an identity with an empty namespace and registry_name
+// after an import with the deprecated 4-part ID.
+func TestAccTFERegistryModule_upgradeBrokenIdentityFrom0840(t *testing.T) {
+	rInt := rand.New(rand.NewSource(time.Now().UnixNano())).Int()
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:     func() { testAccPreCheck(t) },
+		CheckDestroy: testAccCheckTFERegistryModuleDestroy,
+		Steps: testAccTFERegistryModuleImportThenPlanSteps(t, rInt,
+			map[string]resource.ExternalProvider{
+				"tfe": {Source: "hashicorp/tfe", VersionConstraint: "0.84.0"},
+			},
+			func(orgName, moduleID string) string {
+				return fmt.Sprintf("%s/test_module/my_provider/%s", orgName, moduleID)
+			},
+		),
+	})
 }
