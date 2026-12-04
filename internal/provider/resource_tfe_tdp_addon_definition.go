@@ -14,6 +14,8 @@ import (
 	tfev2 "github.com/hashicorp/go-tfe/v2"
 	"github.com/hashicorp/go-tfe/v2/api/devportal"
 	"github.com/hashicorp/go-tfe/v2/api/models"
+	"github.com/hashicorp/terraform-plugin-framework-validators/listvalidator"
+	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -22,6 +24,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
@@ -29,15 +32,17 @@ import (
 )
 
 var (
-	_ resource.Resource                = (*resourceTFETDPAddonDefinition)(nil)
-	_ resource.ResourceWithConfigure   = (*resourceTFETDPAddonDefinition)(nil)
-	_ resource.ResourceWithModifyPlan  = (*resourceTFETDPAddonDefinition)(nil)
-	_ resource.ResourceWithImportState = (*resourceTFETDPAddonDefinition)(nil)
+	_ resource.Resource                = &resourceTFETDPAddonDefinition{}
+	_ resource.ResourceWithConfigure   = &resourceTFETDPAddonDefinition{}
+	_ resource.ResourceWithModifyPlan  = &resourceTFETDPAddonDefinition{}
+	_ resource.ResourceWithImportState = &resourceTFETDPAddonDefinition{}
 
 	tdpAddonDefinitionNameRegexp = regexp.MustCompile(`^[a-zA-Z0-9_-]*$`)
 )
 
-type resourceTFETDPAddonDefinition struct{ config ConfiguredClient }
+type resourceTFETDPAddonDefinition struct {
+	config ConfiguredClient
+}
 
 type modelTFETDPAddonDefinition struct {
 	ID              types.String `tfsdk:"id"`
@@ -69,7 +74,9 @@ var tdpAddonDefinitionVariableOptionObjectType = types.ObjectType{
 	AttrTypes: tdpAddonDefinitionVariableOptionAttrTypes,
 }
 
-func NewTDPAddonDefinitionResource() resource.Resource { return &resourceTFETDPAddonDefinition{} }
+func NewTDPAddonDefinitionResource() resource.Resource {
+	return &resourceTFETDPAddonDefinition{}
+}
 
 func (r *resourceTFETDPAddonDefinition) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
 	resp.TypeName = req.ProviderTypeName + "_tdp_addon_definition"
@@ -81,7 +88,10 @@ func (r *resourceTFETDPAddonDefinition) Configure(ctx context.Context, req resou
 	}
 	client, ok := req.ProviderData.(ConfiguredClient)
 	if !ok {
-		resp.Diagnostics.AddError("Unexpected resource Configure type", fmt.Sprintf("Expected ConfiguredClient, got %T", req.ProviderData))
+		resp.Diagnostics.AddError(
+			"Unexpected resource Configure type",
+			fmt.Sprintf("Expected tfe.ConfiguredClient, got %T. This is a bug in the tfe provider, so please report it on GitHub.", req.ProviderData),
+		)
 		return
 	}
 	r.config = client
@@ -91,7 +101,8 @@ func (r *resourceTFETDPAddonDefinition) Schema(ctx context.Context, req resource
 	replace := []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	stable := []planmodifier.String{stringplanmodifier.UseStateForUnknown()}
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Manages an add-on definition in a Terraform Developer Portal-enabled organization. The referenced registry module must already be configured as a no-code module.",
+		MarkdownDescription: "Manages an add-on definition in a Terraform Developer Portal-enabled organization. The referenced registry module must already be configured as a no-code module." +
+			"\n\n~> **Warning:** Terraform Developer Portal is currently in public beta. This resource is subject to change or be removed.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:      true,
@@ -119,6 +130,8 @@ func (r *resourceTFETDPAddonDefinition) Schema(ctx context.Context, req resource
 			},
 			"description": schema.StringAttribute{
 				Optional:    true,
+				Computed:    true,
+				Default:     stringdefault.StaticString(""),
 				Description: "Description of the add-on definition.",
 				Validators:  []validator.String{stringvalidator.LengthAtMost(512)},
 			},
@@ -135,6 +148,8 @@ func (r *resourceTFETDPAddonDefinition) Schema(ctx context.Context, req resource
 			},
 			"readme_template": schema.StringAttribute{
 				Optional:    true,
+				Computed:    true,
+				Default:     stringdefault.StaticString(""),
 				Description: "README template used for add-ons.",
 			},
 			"created_at": schema.StringAttribute{
@@ -149,6 +164,7 @@ func (r *resourceTFETDPAddonDefinition) Schema(ctx context.Context, req resource
 			"variable_options": schema.SetNestedAttribute{
 				Optional:    true,
 				Description: "Module input variables and their allowed values.",
+				Validators:  []validator.Set{setvalidator.SizeAtLeast(1)},
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
 						"variable_name": schema.StringAttribute{
@@ -169,6 +185,7 @@ func (r *resourceTFETDPAddonDefinition) Schema(ctx context.Context, req resource
 							Optional:    true,
 							ElementType: types.StringType,
 							Description: "Allowed values for this variable.",
+							Validators:  []validator.List{listvalidator.SizeAtLeast(1)},
 						},
 						"user_editable": schema.BoolAttribute{
 							Optional:    true,
@@ -192,32 +209,10 @@ func (r *resourceTFETDPAddonDefinition) ModifyPlan(ctx context.Context, req reso
 		return
 	}
 
+	modifyPlanForDefaultOrganizationChange(ctx, r.config.Organization, req.State, req.Config, req.Plan, resp)
+
 	var plan modelTFETDPAddonDefinition
-	var configuredOrg types.String
-	orgPath := path.Root("organization")
-
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
-	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, orgPath, &configuredOrg)...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-
-	if !configuredOrg.IsUnknown() {
-		var org string
-		resp.Diagnostics.Append(r.config.dataOrDefaultOrganization(ctx, req.Config, &org)...)
-		if resp.Diagnostics.HasError() {
-			return
-		}
-		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, orgPath, org)...)
-		if !req.State.Raw.IsNull() {
-			var prior types.String
-			resp.Diagnostics.Append(req.State.GetAttribute(ctx, orgPath, &prior)...)
-			if !resp.Diagnostics.HasError() && !prior.Equal(types.StringValue(org)) {
-				resp.RequiresReplace.Append(orgPath)
-			}
-		}
-	}
-
 	if resp.Diagnostics.HasError() || plan.ModuleID.IsUnknown() || plan.ModuleSource.IsUnknown() {
 		return
 	}
@@ -250,17 +245,17 @@ func (r *resourceTFETDPAddonDefinition) ModifyPlan(ctx context.Context, req reso
 		return
 	}
 
-	host := r.config.Hostname
-	if registry.RegistryName == tfe.PublicRegistry {
-		host = "registry.terraform.io"
-	}
 	source := strings.Join([]string{registry.Namespace, registry.Name, registry.Provider}, "/")
+	expected := source
+	if registry.RegistryName == tfe.PublicRegistry {
+		expected = "registry.terraform.io/" + source
+	} else if r.config.Hostname != "" {
+		expected = r.config.Hostname + "/" + source
+	}
+
 	plannedSource := plan.ModuleSource.ValueString()
-	if plannedSource != source && (host == "" || plannedSource != host+"/"+source) {
-		expected := source
-		if host != "" {
-			expected = host + "/" + source
-		}
+	matchesPublicShorthand := registry.RegistryName == tfe.PublicRegistry && plannedSource == source
+	if plannedSource != expected && !matchesPublicShorthand {
 		resp.Diagnostics.AddAttributeError(
 			path.Root("module_source"),
 			"Module references do not match",
@@ -305,7 +300,7 @@ func (r *resourceTFETDPAddonDefinition) Create(ctx context.Context, req resource
 		return
 	}
 
-	envelope, diags := newTDPAddonDefinitionCreateEnvelope(ctx, plan)
+	envelope, diags := newTDPAddonDefinitionEnvelope(ctx, plan)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -320,7 +315,7 @@ func (r *resourceTFETDPAddonDefinition) Create(ctx context.Context, req resource
 		return
 	}
 
-	r.saveWrittenAddonDefinition(ctx, org, plan, result, &resp.State, &resp.Diagnostics)
+	r.saveWrittenAddonDefinition(ctx, org, result, &resp.State, &resp.Diagnostics)
 }
 
 func (r *resourceTFETDPAddonDefinition) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -339,16 +334,10 @@ func (r *resourceTFETDPAddonDefinition) Read(ctx context.Context, req resource.R
 	result, err := r.addonDefinitions(org).ByAdd_on_definition_id(lookupID).Get(ctx, nil)
 	if err != nil {
 		if errors.Is(err, tfev2.ErrNotFound) {
-			if _, listErr := r.addonDefinitions(org).Get(ctx, nil); listErr == nil {
+			if r.confirmNotFound(ctx, org, "reading", lookupID, &resp.Diagnostics) {
 				resp.State.RemoveResource(ctx)
-				return
-			} else {
-				resp.Diagnostics.AddError(
-					"Error reading TDP add-on definition",
-					fmt.Sprintf("Received 404 reading TDP add-on definition %q in organization %q, and TDP availability check failed: %s", lookupID, org, listErr),
-				)
-				return
 			}
+			return
 		}
 
 		resp.Diagnostics.AddError(
@@ -358,7 +347,7 @@ func (r *resourceTFETDPAddonDefinition) Read(ctx context.Context, req resource.R
 		return
 	}
 
-	model, diags := modelFromTDPAddonDefinition(ctx, org, state, result)
+	model, diags := modelFromTDPAddonDefinition(ctx, org, result)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -379,7 +368,7 @@ func (r *resourceTFETDPAddonDefinition) Update(ctx context.Context, req resource
 	org := state.Organization.ValueString()
 	id := state.ID.ValueString()
 
-	envelope, diags := newTDPAddonDefinitionUpdateEnvelope(ctx, plan)
+	envelope, diags := newTDPAddonDefinitionEnvelope(ctx, plan)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -394,7 +383,7 @@ func (r *resourceTFETDPAddonDefinition) Update(ctx context.Context, req resource
 		return
 	}
 
-	r.saveWrittenAddonDefinition(ctx, org, plan, result, &resp.State, &resp.Diagnostics)
+	r.saveWrittenAddonDefinition(ctx, org, result, &resp.State, &resp.Diagnostics)
 }
 
 func (r *resourceTFETDPAddonDefinition) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
@@ -410,15 +399,8 @@ func (r *resourceTFETDPAddonDefinition) Delete(ctx context.Context, req resource
 	err := r.addonDefinitions(org).ByAdd_on_definition_id(id).Delete(ctx, nil)
 	if err != nil {
 		if errors.Is(err, tfev2.ErrNotFound) {
-			if _, listErr := r.addonDefinitions(org).Get(ctx, nil); listErr == nil {
-				return
-			} else {
-				resp.Diagnostics.AddError(
-					"Error deleting TDP add-on definition",
-					fmt.Sprintf("Received 404 deleting TDP add-on definition %q in organization %q, and TDP availability check failed: %s", id, org, listErr),
-				)
-				return
-			}
+			r.confirmNotFound(ctx, org, "deleting", id, &resp.Diagnostics)
+			return
 		}
 
 		resp.Diagnostics.AddError(
@@ -428,21 +410,40 @@ func (r *resourceTFETDPAddonDefinition) Delete(ctx context.Context, req resource
 	}
 }
 
+func (r *resourceTFETDPAddonDefinition) confirmNotFound(
+	ctx context.Context,
+	org, action, id string,
+	diags *diag.Diagnostics,
+) bool {
+	if _, err := r.addonDefinitions(org).Get(ctx, nil); err != nil {
+		diags.AddError(
+			fmt.Sprintf("Error %s TDP add-on definition", action),
+			fmt.Sprintf("Received 404 %s TDP add-on definition %q in organization %q, and TDP availability check failed: %s", action, id, org, err),
+		)
+		return false
+	}
+	return true
+}
+
 func (r *resourceTFETDPAddonDefinition) saveWrittenAddonDefinition(
 	ctx context.Context,
 	org string,
-	prior modelTFETDPAddonDefinition,
 	result models.TdpAddonDefinitionEnvelopeable,
 	state *tfsdk.State,
 	diags *diag.Diagnostics,
 ) {
-	if result == nil || result.GetData() == nil || result.GetData().GetId() == nil || *result.GetData().GetId() == "" {
+	var id string
+	var attrs models.TdpAddonDefinitions_attributesable
+	if result != nil && result.GetData() != nil {
+		id = valueOrZero(result.GetData().GetId())
+		attrs = result.GetData().GetAttributes()
+	}
+	if id == "" {
 		diags.AddError("Incomplete TDP add-on definition response", "The API response did not include an add-on definition ID.")
 		return
 	}
 
-	if !completeTDPAddonDefinition(result) {
-		id := *result.GetData().GetId()
+	if attrs == nil || attrs.GetName() == nil || attrs.GetSummary() == nil || attrs.GetModuleSource() == nil || attrs.GetModuleId() == nil {
 		fetched, err := r.addonDefinitions(org).ByAdd_on_definition_id(id).Get(ctx, nil)
 		if err != nil {
 			diags.AddError(
@@ -454,7 +455,7 @@ func (r *resourceTFETDPAddonDefinition) saveWrittenAddonDefinition(
 		result = fetched
 	}
 
-	model, convertDiags := modelFromTDPAddonDefinition(ctx, org, prior, result)
+	model, convertDiags := modelFromTDPAddonDefinition(ctx, org, result)
 	diags.Append(convertDiags...)
 	if diags.HasError() {
 		return
@@ -463,18 +464,8 @@ func (r *resourceTFETDPAddonDefinition) saveWrittenAddonDefinition(
 	diags.Append(state.Set(ctx, &model)...)
 }
 
-func completeTDPAddonDefinition(result models.TdpAddonDefinitionEnvelopeable) bool {
-	if result == nil || result.GetData() == nil || result.GetData().GetAttributes() == nil {
-		return false
-	}
-	attrs := result.GetData().GetAttributes()
-	return attrs.GetName() != nil &&
-		attrs.GetSummary() != nil &&
-		attrs.GetModuleSource() != nil &&
-		attrs.GetModuleId() != nil
-}
-
-func newTDPAddonDefinitionCreateEnvelope(ctx context.Context, plan modelTFETDPAddonDefinition) (models.TdpAddonDefinitionEnvelopeable, diag.Diagnostics) {
+// Atlas treats add-on definition PATCHes as full updates and drops nulls, so every field is always sent.
+func newTDPAddonDefinitionEnvelope(ctx context.Context, plan modelTFETDPAddonDefinition) (models.TdpAddonDefinitionEnvelopeable, diag.Diagnostics) {
 	var diags diag.Diagnostics
 
 	attrs := models.NewTdpAddonDefinitions_attributes()
@@ -482,53 +473,11 @@ func newTDPAddonDefinitionCreateEnvelope(ctx context.Context, plan modelTFETDPAd
 	attrs.SetSummary(plan.Summary.ValueStringPointer())
 	attrs.SetModuleSource(plan.ModuleSource.ValueStringPointer())
 	attrs.SetModuleId(plan.ModuleID.ValueStringPointer())
-
-	if !plan.Description.IsNull() && !plan.Description.IsUnknown() {
-		attrs.SetDescription(plan.Description.ValueStringPointer())
-	}
-	if !plan.ReadmeTemplate.IsNull() && !plan.ReadmeTemplate.IsUnknown() {
-		attrs.SetReadmeTemplate(plan.ReadmeTemplate.ValueStringPointer())
-	}
-	if !plan.VariableOptions.IsNull() && !plan.VariableOptions.IsUnknown() {
-		varOpts, optDiags := tdpAddonDefinitionVariableOptionsToAPI(ctx, plan.VariableOptions, false)
-		diags.Append(optDiags...)
-		if diags.HasError() {
-			return nil, diags
-		}
-		attrs.SetVariableOptions(varOpts)
-	}
-
-	return wrapTDPAddonDefinitionAttributes(attrs), diags
-}
-
-// newTDPAddonDefinitionUpdateEnvelope builds a full-body PATCH payload.
-// Atlas converts add-on definition PATCHes into full updates and drops null
-// attributes, so every attribute is populated and cleared optional fields are
-// sent as empty values.
-func newTDPAddonDefinitionUpdateEnvelope(ctx context.Context, plan modelTFETDPAddonDefinition) (models.TdpAddonDefinitionEnvelopeable, diag.Diagnostics) {
-	var diags diag.Diagnostics
-
-	attrs := models.NewTdpAddonDefinitions_attributes()
-	attrs.SetName(plan.Name.ValueStringPointer())
-	attrs.SetSummary(plan.Summary.ValueStringPointer())
-	attrs.SetModuleSource(plan.ModuleSource.ValueStringPointer())
-	attrs.SetModuleId(plan.ModuleID.ValueStringPointer())
-
-	empty := ""
-	if !plan.Description.IsNull() && !plan.Description.IsUnknown() {
-		attrs.SetDescription(plan.Description.ValueStringPointer())
-	} else {
-		attrs.SetDescription(&empty)
-	}
-
-	if !plan.ReadmeTemplate.IsNull() && !plan.ReadmeTemplate.IsUnknown() {
-		attrs.SetReadmeTemplate(plan.ReadmeTemplate.ValueStringPointer())
-	} else {
-		attrs.SetReadmeTemplate(&empty)
-	}
+	attrs.SetDescription(ptr(plan.Description.ValueString()))
+	attrs.SetReadmeTemplate(ptr(plan.ReadmeTemplate.ValueString()))
 
 	if !plan.VariableOptions.IsNull() && !plan.VariableOptions.IsUnknown() {
-		varOpts, optDiags := tdpAddonDefinitionVariableOptionsToAPI(ctx, plan.VariableOptions, true)
+		varOpts, optDiags := tdpAddonDefinitionVariableOptionsToAPI(ctx, plan.VariableOptions)
 		diags.Append(optDiags...)
 		if diags.HasError() {
 			return nil, diags
@@ -538,24 +487,18 @@ func newTDPAddonDefinitionUpdateEnvelope(ctx context.Context, plan modelTFETDPAd
 		attrs.SetVariableOptions([]models.TdpAddonDefinitions_attributes_variableOptionsable{})
 	}
 
-	return wrapTDPAddonDefinitionAttributes(attrs), diags
-}
-
-func wrapTDPAddonDefinitionAttributes(attrs models.TdpAddonDefinitions_attributesable) models.TdpAddonDefinitionEnvelopeable {
-	resourceType := models.TDPADDONDEFINITIONS_TDPADDONDEFINITIONS_TYPE
 	data := models.NewTdpAddonDefinitions()
-	data.SetTypeEscaped(&resourceType)
+	data.SetTypeEscaped(ptr(models.TDPADDONDEFINITIONS_TDPADDONDEFINITIONS_TYPE))
 	data.SetAttributes(attrs)
 
 	envelope := models.NewTdpAddonDefinitionEnvelope()
 	envelope.SetData(data)
-	return envelope
+	return envelope, diags
 }
 
 func tdpAddonDefinitionVariableOptionsToAPI(
 	ctx context.Context,
 	set types.Set,
-	includeEmptyOptions bool,
 ) ([]models.TdpAddonDefinitions_attributes_variableOptionsable, diag.Diagnostics) {
 	var diags diag.Diagnostics
 	var items []modelTDPAddonDefinitionVariableOption
@@ -568,26 +511,16 @@ func tdpAddonDefinitionVariableOptionsToAPI(
 	for _, item := range items {
 		opt := models.NewTdpAddonDefinitions_attributes_variableOptions()
 		opt.SetVariableName(item.VariableName.ValueStringPointer())
+		opt.SetUserEditable(ptr(item.UserEditable.ValueBool()))
 
-		userEditable := false
-		if !item.UserEditable.IsNull() && !item.UserEditable.IsUnknown() {
-			userEditable = item.UserEditable.ValueBool()
-		}
-		opt.SetUserEditable(&userEditable)
-
+		values := []string{}
 		if !item.Options.IsNull() && !item.Options.IsUnknown() {
-			var values []string
 			diags.Append(item.Options.ElementsAs(ctx, &values, false)...)
 			if diags.HasError() {
 				return nil, diags
 			}
-			if values == nil {
-				values = []string{}
-			}
-			opt.SetOptions(values)
-		} else if includeEmptyOptions {
-			opt.SetOptions([]string{})
 		}
+		opt.SetOptions(values)
 
 		result = append(result, opt)
 	}
@@ -598,7 +531,6 @@ func tdpAddonDefinitionVariableOptionsToAPI(
 func modelFromTDPAddonDefinition(
 	ctx context.Context,
 	org string,
-	prior modelTFETDPAddonDefinition,
 	envelope models.TdpAddonDefinitionEnvelopeable,
 ) (modelTFETDPAddonDefinition, diag.Diagnostics) {
 	var diags diag.Diagnostics
@@ -608,21 +540,22 @@ func modelFromTDPAddonDefinition(
 	}
 
 	data := envelope.GetData()
+	id := valueOrZero(data.GetId())
 	attrs := data.GetAttributes()
-	if data.GetId() == nil || *data.GetId() == "" || attrs == nil {
+	if id == "" || attrs == nil {
 		diags.AddError("Incomplete TDP add-on definition response", "The API response did not contain add-on definition attributes.")
 		return modelTFETDPAddonDefinition{}, diags
 	}
 
 	model := modelTFETDPAddonDefinition{
-		ID:             types.StringValue(*data.GetId()),
+		ID:             types.StringValue(id),
 		Organization:   types.StringValue(org),
 		Name:           types.StringPointerValue(attrs.GetName()),
 		Summary:        types.StringPointerValue(attrs.GetSummary()),
-		Description:    tdpAddonDefinitionOptionalString(attrs.GetDescription(), prior.Description),
+		Description:    types.StringValue(valueOrZero(attrs.GetDescription())),
 		ModuleSource:   types.StringPointerValue(attrs.GetModuleSource()),
 		ModuleID:       types.StringPointerValue(attrs.GetModuleId()),
-		ReadmeTemplate: tdpAddonDefinitionOptionalString(attrs.GetReadmeTemplate(), prior.ReadmeTemplate),
+		ReadmeTemplate: types.StringValue(valueOrZero(attrs.GetReadmeTemplate())),
 		CreatedAt:      types.StringNull(),
 		UpdatedAt:      types.StringNull(),
 	}
@@ -634,7 +567,7 @@ func modelFromTDPAddonDefinition(
 		model.UpdatedAt = timeStringOrNull(*updatedAt)
 	}
 
-	varOpts, optDiags := tdpAddonDefinitionVariableOptionsFromAPI(ctx, attrs.GetVariableOptions(), prior.VariableOptions)
+	varOpts, optDiags := tdpAddonDefinitionVariableOptionsFromAPI(ctx, attrs.GetVariableOptions())
 	diags.Append(optDiags...)
 	if diags.HasError() {
 		return modelTFETDPAddonDefinition{}, diags
@@ -644,42 +577,13 @@ func modelFromTDPAddonDefinition(
 	return model, diags
 }
 
-func tdpAddonDefinitionOptionalString(remote *string, prior types.String) types.String {
-	if remote == nil || *remote == "" {
-		if !prior.IsNull() && !prior.IsUnknown() && prior.ValueString() == "" {
-			return types.StringValue("")
-		}
-		return types.StringNull()
-	}
-	return types.StringValue(*remote)
-}
-
 func tdpAddonDefinitionVariableOptionsFromAPI(
 	ctx context.Context,
 	remote []models.TdpAddonDefinitions_attributes_variableOptionsable,
-	prior types.Set,
 ) (types.Set, diag.Diagnostics) {
 	var diags diag.Diagnostics
-
-	priorByName := make(map[string]modelTDPAddonDefinitionVariableOption)
-	if !prior.IsNull() && !prior.IsUnknown() {
-		var priorItems []modelTDPAddonDefinitionVariableOption
-		diags.Append(prior.ElementsAs(ctx, &priorItems, false)...)
-		if diags.HasError() {
-			return types.SetNull(tdpAddonDefinitionVariableOptionObjectType), diags
-		}
-		for _, item := range priorItems {
-			priorByName[item.VariableName.ValueString()] = item
-		}
-	}
-
 	if len(remote) == 0 {
-		if prior.IsNull() || prior.IsUnknown() {
-			return types.SetNull(tdpAddonDefinitionVariableOptionObjectType), diags
-		}
-		emptySet, setDiags := types.SetValue(tdpAddonDefinitionVariableOptionObjectType, []attr.Value{})
-		diags.Append(setDiags...)
-		return emptySet, diags
+		return types.SetNull(tdpAddonDefinitionVariableOptionObjectType), diags
 	}
 
 	items := make([]modelTDPAddonDefinitionVariableOption, 0, len(remote))
@@ -688,37 +592,17 @@ func tdpAddonDefinitionVariableOptionsFromAPI(
 			continue
 		}
 
-		varName := ""
-		if opt.GetVariableName() != nil {
-			varName = *opt.GetVariableName()
-		}
-
-		userEditable := false
-		if opt.GetUserEditable() != nil {
-			userEditable = *opt.GetUserEditable()
-		}
-
-		var optionsList types.List
-		remoteOpts := opt.GetOptions()
-		if len(remoteOpts) == 0 {
-			priorOpt, hasPrior := priorByName[varName]
-			if hasPrior && !priorOpt.Options.IsNull() && !priorOpt.Options.IsUnknown() {
-				var listDiags diag.Diagnostics
-				optionsList, listDiags = types.ListValue(types.StringType, []attr.Value{})
-				diags.Append(listDiags...)
-			} else {
-				optionsList = types.ListNull(types.StringType)
-			}
-		} else {
+		optionsList := types.ListNull(types.StringType)
+		if remoteOpts := opt.GetOptions(); len(remoteOpts) > 0 {
 			var listDiags diag.Diagnostics
 			optionsList, listDiags = types.ListValueFrom(ctx, types.StringType, remoteOpts)
 			diags.Append(listDiags...)
 		}
 
 		items = append(items, modelTDPAddonDefinitionVariableOption{
-			VariableName: types.StringValue(varName),
+			VariableName: types.StringValue(valueOrZero(opt.GetVariableName())),
 			Options:      optionsList,
-			UserEditable: types.BoolValue(userEditable),
+			UserEditable: types.BoolValue(valueOrZero(opt.GetUserEditable())),
 		})
 	}
 
