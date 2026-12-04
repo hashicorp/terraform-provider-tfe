@@ -1,0 +1,7 @@
+kind: BUG FIXES
+body: 'resource/tfe_registry_module: Set namespace and registry_name when importing private registry modules with the legacy four-part ID to prevent Unexpected Identity Change errors on refresh.'
+time: 2026-12-04T15:17:36Z
+custom:
+    Resources: r/tfe_registry_module
+    Issue: "2296"
+    User: emreocell
