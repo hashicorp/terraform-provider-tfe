@@ -125,7 +125,7 @@ func TestAccTFERunTrigger_missingWorkspace(t *testing.T) {
 		Steps: []resource.TestStep{
 			{
 				Config:      testAccTFERunTrigger_missingWorkspace(rInt),
-				ExpectError: regexp.MustCompile("Error creating run trigger on workspace does-not-exist"),
+				ExpectError: regexp.MustCompile("Unable to create run trigger.*"),
 			},
 		},
 	})
@@ -141,7 +141,7 @@ func TestAccTFERunTrigger_missingSourceable(t *testing.T) {
 		Steps: []resource.TestStep{
 			{
 				Config:      testAccTFERunTrigger_missingSourceable(rInt),
-				ExpectError: regexp.MustCompile("Error creating run trigger on workspace ws-.+ with sourceable does-not-exist"),
+				ExpectError: regexp.MustCompile("Unable to create run trigger.*"),
 			},
 		},
 	})
@@ -160,6 +160,16 @@ func TestAccTFERunTrigger_duplicateTrigger(t *testing.T) {
 				ExpectError: regexp.MustCompile(".* Workspace and sourceable combination should be unique"),
 			},
 		},
+	})
+}
+
+func TestAccTFERunTrigger_frameworkMigration(t *testing.T) {
+	rInt := rand.New(rand.NewSource(time.Now().UnixNano())).Int()
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:     func() { testAccPreCheck(t) },
+		CheckDestroy: testAccCheckTFERunTriggerDestroy,
+		Steps:        testAccFrameworkMigrationSteps(t, "tfe_run_trigger", "0.84.0", testAccTFERunTrigger_basic(rInt)),
 	})
 }
 
