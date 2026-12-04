@@ -127,7 +127,7 @@ func (r *resourceTFETDPTemplate) Schema(ctx context.Context, req resource.Schema
 				Optional:    true,
 				Computed:    true,
 				Default:     stringdefault.StaticString(""),
-				Description: "Description of the template.",
+				Description: "Description of the template. Defaults to an empty string.",
 				Validators:  []validator.String{stringvalidator.LengthAtMost(512)},
 			},
 			"module_source": schema.StringAttribute{
@@ -148,7 +148,7 @@ func (r *resourceTFETDPTemplate) Schema(ctx context.Context, req resource.Schema
 				Optional:    true,
 				Computed:    true,
 				Default:     stringdefault.StaticString(""),
-				Description: "README template used for applications.",
+				Description: "README template used for applications. Defaults to an empty string.",
 			},
 			"created_at": schema.StringAttribute{
 				Computed:      true,
