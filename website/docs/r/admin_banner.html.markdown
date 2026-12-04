@@ -3,6 +3,8 @@ layout: "tfe"
 page_title: "Terraform Enterprise: Resource tfe_admin_banner"
 description: |-
   Manages a site-wide announcement banner on a Terraform Enterprise instance. This resource is not supported on HCP Terraform.
+  Requires admin token configuration. See example usage for incorporating an admin token in your provider config.
+  Requires Terraform Enterprise v2.1.0 or later.
   Declaring this resource publishes the banner; destroying it deactivates the banner.
   ~> NOTE: Only one non-deactivated banner can exist on a Terraform Enterprise instance at a time. Applying a second tfe_admin_banner resource fails with a 409 Conflict error.
   ~> NOTE: Terraform Enterprise removes any HTML tags or attributes in body that it does not allow when the banner is saved. If body contains disallowed markup, the stored value differs from the configuration and terraform plan reports a perpetual diff.
@@ -11,6 +13,10 @@ description: |-
 # Resource: tfe_admin_banner
 
 Manages a site-wide announcement banner on a Terraform Enterprise instance. This resource is not supported on HCP Terraform.
+
+Requires admin token configuration. See example usage for incorporating an admin token in your provider config.
+
+Requires Terraform Enterprise v2.1.0 or later.
 
 Declaring this resource publishes the banner; destroying it deactivates the banner.
 

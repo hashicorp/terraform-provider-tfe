@@ -326,6 +326,8 @@ func (r *resourceTFEAdminBanner) Schema(ctx context.Context, req resource.Schema
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Manages a site-wide announcement banner on a Terraform Enterprise instance. " +
 			"This resource is not supported on HCP Terraform.\n\n" +
+			"Requires admin token configuration. See example usage for incorporating an admin token in your provider config.\n\n" +
+			"Requires Terraform Enterprise v" + minTFEVersionAdminBanner + " or later.\n\n" +
 			"Declaring this resource publishes the banner; destroying it deactivates the banner.\n\n" +
 			"~> **NOTE:** Only one non-deactivated banner can exist on a Terraform Enterprise instance at a time. " +
 			"Applying a second `tfe_admin_banner` resource fails with a `409 Conflict` error.\n\n" +
