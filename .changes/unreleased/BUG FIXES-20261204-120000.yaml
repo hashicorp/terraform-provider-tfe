@@ -1,0 +1,7 @@
+kind: BUG FIXES
+body: 'Fix `Unexpected Identity Change` errors on refresh after upgrading from a version before 0.33.0, after an import with the deprecated 4-part ID, or after an import whose organization differs from the canonical name by case. The identity is now built from the API response, and identities stored with empty or non-canonical values are repaired automatically.'
+time: 2026-12-04T12:00:00.000000-07:00
+custom:
+    Issue: "2296"
+    Resources: r/tfe_registry_module
+    User: brandonc

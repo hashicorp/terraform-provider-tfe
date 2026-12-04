@@ -50,6 +50,14 @@ func resourceTFERegistryModule() *schema.Resource {
 		},
 
 		Identity: &schema.ResourceIdentity{
+			Version: 1,
+			IdentityUpgraders: []schema.IdentityUpgrader{
+				{
+					Version: 0,
+					Type:    registryModuleIdentityTypeV0(),
+					Upgrade: upgradeRegistryModuleIdentityV0,
+				},
+			},
 			SchemaFunc: func() map[string]*schema.Schema {
 				return map[string]*schema.Schema{
 					"id": {
@@ -553,16 +561,13 @@ func resourceTFERegistryModuleRead(d *schema.ResourceData, meta interface{}) err
 
 	log.Printf("[DEBUG] Read registry module: %s", d.Id())
 
-	// Get the fields we need to read the registry module
-	rmID := tfe.RegistryModuleID{
+	registryModule, err := config.Client.RegistryModules.Read(ctx, tfe.RegistryModuleID{
 		Organization: d.Get("organization").(string),
 		Name:         d.Get("name").(string),
 		Provider:     d.Get("module_provider").(string),
 		Namespace:    d.Get("namespace").(string),
 		RegistryName: tfe.RegistryName(d.Get("registry_name").(string)),
-	}
-
-	registryModule, err := config.Client.RegistryModules.Read(ctx, rmID)
+	})
 	if err != nil {
 		if err == tfe.ErrResourceNotFound {
 			log.Printf("[DEBUG] Registry module %s no longer exists", d.Id())
@@ -572,7 +577,18 @@ func resourceTFERegistryModuleRead(d *schema.ResourceData, meta interface{}) err
 		return fmt.Errorf("Error reading registry module %s: %w", d.Id(), err)
 	}
 
-	err = helpers.WriteRegistryIdentity(d, registryModule.ID, rmID, config.Hostname)
+	rmAPIID := tfe.RegistryModuleID{
+		Name:         registryModule.Name,
+		Provider:     registryModule.Provider,
+		Namespace:    registryModule.Namespace,
+		RegistryName: registryModule.RegistryName,
+	}
+	if registryModule.Organization == nil {
+		return errors.New("organization was not available when creating identity")
+	}
+	rmAPIID.Organization = registryModule.Organization.Name
+
+	err = helpers.WriteRegistryIdentity(d, registryModule.ID, rmAPIID, config.Hostname)
 	if err != nil {
 		return err
 	}
