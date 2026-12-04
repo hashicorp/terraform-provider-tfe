@@ -117,11 +117,31 @@ func TestTDPTemplateSchema(t *testing.T) {
 	for _, name := range []string{"description", "organization", "readme_template", "variable_options"} {
 		require.True(t, attributes[name].IsOptional(), name)
 	}
-	for _, name := range []string{"id", "organization", "created_at", "updated_at"} {
+	for _, name := range []string{"id", "organization", "description", "readme_template", "created_at", "updated_at"} {
 		require.True(t, attributes[name].IsComputed(), name)
 	}
-	variables := attributes["variable_options"].(schema.SetNestedAttribute).NestedObject.Attributes
-	require.Equal(t, types.StringType, variables["options"].(schema.ListAttribute).ElementType)
+	for _, name := range []string{"description", "readme_template"} {
+		var defaultStr defaults.StringResponse
+		attributes[name].(schema.StringAttribute).Default.DefaultString(ctx, defaults.StringRequest{}, &defaultStr)
+		require.Equal(t, types.StringValue(""), defaultStr.PlanValue, name)
+	}
+
+	varOptsAttr := attributes["variable_options"].(schema.SetNestedAttribute)
+	var emptySetResult validator.SetResponse
+	for _, check := range varOptsAttr.Validators {
+		check.ValidateSet(ctx, validator.SetRequest{ConfigValue: types.SetValueMust(tdpVariableOptionObjectType, []attr.Value{})}, &emptySetResult)
+	}
+	require.True(t, emptySetResult.Diagnostics.HasError(), "empty variable_options should be rejected")
+
+	variables := varOptsAttr.NestedObject.Attributes
+	optionsAttr := variables["options"].(schema.ListAttribute)
+	require.Equal(t, types.StringType, optionsAttr.ElementType)
+	var emptyListResult validator.ListResponse
+	for _, check := range optionsAttr.Validators {
+		check.ValidateList(ctx, validator.ListRequest{ConfigValue: types.ListValueMust(types.StringType, []attr.Value{})}, &emptyListResult)
+	}
+	require.True(t, emptyListResult.Diagnostics.HasError(), "empty options should be rejected")
+
 	var defaultValue defaults.BoolResponse
 	variables["user_editable"].(schema.BoolAttribute).Default.DefaultBool(ctx, defaults.BoolRequest{}, &defaultValue)
 	require.Equal(t, types.BoolValue(false), defaultValue.PlanValue)
@@ -333,7 +353,7 @@ func TestTDPTemplateUpdateSendsOnlyChangedFieldsAndOmitsModuleSource(t *testing.
 		Organization:    types.StringValue("my-org"),
 		Name:            types.StringValue("Web Service v2"),
 		Summary:         types.StringValue("Standard web service"),
-		Description:     types.StringNull(),
+		Description:     types.StringValue(""),
 		ModuleSource:    types.StringValue("app.terraform.io/my-org/web-service/aws"),
 		ModuleID:        types.StringValue("nocode-abc"),
 		ReadmeTemplate:  types.StringValue("# Existing"),
@@ -375,7 +395,7 @@ func TestTDPTemplateUpdateSendsOnlyChangedFieldsAndOmitsModuleSource(t *testing.
 	var got modelTFETDPTemplate
 	require.False(t, resp.State.Get(ctx, &got).HasError())
 	require.Equal(t, "Web Service v2", got.Name.ValueString())
-	require.True(t, got.Description.IsNull())
+	require.Equal(t, types.StringValue(""), got.Description)
 	require.Equal(t, "# Existing", got.ReadmeTemplate.ValueString())
 	require.Equal(t, "2026-12-01T11:00:00Z", got.UpdatedAt.ValueString())
 }
@@ -550,10 +570,10 @@ func TestTDPTemplateModifyPlan(t *testing.T) {
 			Organization:    types.StringNull(),
 			Name:            types.StringValue("Web Service"),
 			Summary:         types.StringValue("Standard web service"),
-			Description:     types.StringNull(),
+			Description:     types.StringValue(""),
 			ModuleSource:    types.StringValue("app.terraform.io/my-org/web/aws"),
 			ModuleID:        types.StringValue("nocode-123"),
-			ReadmeTemplate:  types.StringNull(),
+			ReadmeTemplate:  types.StringValue(""),
 			VariableOptions: types.SetNull(tdpVariableOptionObjectType),
 			CreatedAt:       types.StringValue("2026-12-01T10:00:00Z"),
 			UpdatedAt:       types.StringValue("2026-12-01T10:05:00Z"),
@@ -649,7 +669,7 @@ func TestTDPTemplateModifyPlan(t *testing.T) {
 		stateModel.Organization = types.StringValue("old-org")
 
 		planModel := baseModel()
-		planModel.Organization = types.StringUnknown()
+		planModel.Organization = types.StringValue("old-org")
 
 		configModel := baseModel()
 		configModel.Organization = types.StringNull()
@@ -755,5 +775,71 @@ func TestTDPTemplateModifyPlan(t *testing.T) {
 
 		require.True(t, resp.Diagnostics.HasError())
 		require.Contains(t, resp.Diagnostics[0].Detail(), "app.terraform.io/my-org/other-module/aws")
+	})
+
+	t.Run("bare module_source rejected for private module and accepted for public module", func(t *testing.T) {
+		for _, tc := range []struct {
+			name         string
+			registryName string
+			expectError  bool
+		}{
+			{name: "private rejects bare source", registryName: "private", expectError: true},
+			{name: "public accepts bare source", registryName: "public", expectError: false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				client := testTDPGoTFEClient(t, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+					switch req.URL.Path {
+					case "/api/v2/no-code-modules/nocode-123":
+						writeTDPTemplateJSONAPI(t, w, http.StatusOK, map[string]any{
+							"data": map[string]any{
+								"id":   "nocode-123",
+								"type": "no-code-modules",
+								"relationships": map[string]any{
+									"registry-module": map[string]any{
+										"data": map[string]any{"id": "mod-123", "type": "registry-modules"},
+									},
+								},
+							},
+						})
+					case "/api/v2/registry-modules/mod-123":
+						writeTDPTemplateJSONAPI(t, w, http.StatusOK, map[string]any{
+							"data": map[string]any{
+								"id":   "mod-123",
+								"type": "registry-modules",
+								"attributes": map[string]any{
+									"namespace":     "my-org",
+									"name":          "web",
+									"provider":      "aws",
+									"registry-name": tc.registryName,
+								},
+							},
+						})
+					default:
+						t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
+					}
+				}))
+
+				r := &resourceTFETDPTemplate{
+					config: ConfiguredClient{
+						Client:       client,
+						Hostname:     "app.terraform.io",
+						Organization: "my-org",
+					},
+				}
+				s := testTDPTemplateSchema(t, r)
+
+				m := baseModel()
+				m.ModuleSource = types.StringValue("my-org/web/aws")
+				plan := testTDPTemplatePlan(t, s, m)
+				resp := resource.ModifyPlanResponse{Plan: plan}
+				r.ModifyPlan(ctx, resource.ModifyPlanRequest{
+					Config: testTDPTemplateConfig(t, s, m),
+					State:  tfsdk.State{Schema: s, Raw: tftypes.NewValue(s.Type().TerraformType(ctx), nil)},
+					Plan:   plan,
+				}, &resp)
+
+				require.Equal(t, tc.expectError, resp.Diagnostics.HasError(), resp.Diagnostics)
+			})
+		}
 	})
 }
