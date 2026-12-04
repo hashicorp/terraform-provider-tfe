@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -142,4 +143,42 @@ resource "tfe_registry_provider" "foobar" {
   name = "example"
 }
 `, orgName)
+}
+
+func TestAccTFERegistryProviderResource_organizationCaseInsensitive(t *testing.T) {
+	rInt := rand.New(rand.NewSource(time.Now().UnixNano())).Int()
+	orgName := fmt.Sprintf("tst-terraform-%d", rInt)
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccMuxedProviders,
+		Steps: []resource.TestStep{
+			// The configured organization differs from the canonical name only by
+			// case: apply succeeds, keeps the configured value and the next plan
+			// is empty (checked by the test framework after every apply).
+			{
+				Config: testAccTFERegistryProviderResourceConfig_organizationCase(orgName, "upper(tfe_organization.foobar.name)"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("tfe_registry_provider.foobar", "organization", strings.ToUpper(orgName)),
+				),
+			},
+		},
+	})
+}
+
+func testAccTFERegistryProviderResourceConfig_organizationCase(orgName, orgExpr string) string {
+	return fmt.Sprintf(`
+resource "tfe_organization" "foobar" {
+  name  = "%s"
+  email = "admin@tfe.local"
+}
+
+resource "tfe_registry_provider" "foobar" {
+  organization = %s
+
+  registry_name = "public"
+  namespace     = "hashicorp"
+  name          = "aws"
+}
+`, orgName, orgExpr)
 }

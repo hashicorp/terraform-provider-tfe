@@ -32,7 +32,7 @@ resource "tfe_aws_oidc_configuration" "example" {
 
 ### Optional
 
-- `organization` (String) Name of the organization. If omitted, organization must be defined in the provider config.
+- `organization` (String) Name of the organization. If omitted, organization must be defined in the provider config. Organization names are case-insensitive, and the value is kept in state as configured. Changing only its case forces a replacement. Import records the organization's name in lowercase, so after an import, configure the name in lowercase (for example with `lower()`) to avoid a replacement.
 
 ### Read-Only
 

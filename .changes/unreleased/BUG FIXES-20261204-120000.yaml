@@ -1,0 +1,15 @@
+kind: BUG FIXES
+body: Fixes "Provider produced inconsistent result after apply" when an organization name differs only by case. Changing only the case of `organization` still forces a replacement, and after an import the name must be configured in lowercase to avoid one. A provider-level `organization` that differs only by case no longer forces replacement.
+time: 2026-12-04T12:00:00.000000-07:00
+custom:
+    Resources: |-
+        r/tfe_project
+        r/tfe_aws_oidc_configuration
+        r/tfe_azure_oidc_configuration
+        r/tfe_gcp_oidc_configuration
+        r/tfe_vault_oidc_configuration
+        r/tfe_hyok_configuration
+        r/tfe_organization_run_task
+        r/tfe_provider_set
+        r/tfe_registry_provider
+    User: brandonc

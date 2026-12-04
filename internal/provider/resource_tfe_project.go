@@ -141,7 +141,7 @@ func (r *resourceTFEProject) Schema(ctx context.Context, req resource.SchemaRequ
 			},
 
 			"organization": schema.StringAttribute{
-				Description: "Name of the organization. If omitted, organization must be defined in the provider config.",
+				Description: caseInsensitiveOrganizationDescription,
 				Optional:    true,
 				Computed:    true,
 				PlanModifiers: []planmodifier.String{
@@ -251,6 +251,7 @@ func (r *resourceTFEProject) Create(ctx context.Context, req resource.CreateRequ
 	if diags.HasError() {
 		return
 	}
+	result.Organization = preserveOrganizationCase(plan.Organization, project.Organization.Name)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &result)...)
 
@@ -326,6 +327,7 @@ func (r *resourceTFEProject) Read(ctx context.Context, req resource.ReadRequest,
 	if diags.HasError() {
 		return
 	}
+	result.Organization = preserveOrganizationCase(state.Organization, project.Organization.Name)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &result)...)
 
@@ -417,6 +419,7 @@ func (r *resourceTFEProject) Update(ctx context.Context, req resource.UpdateRequ
 	if diags.HasError() {
 		return
 	}
+	result.Organization = preserveOrganizationCase(plan.Organization, project.Organization.Name)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &result)...)
 

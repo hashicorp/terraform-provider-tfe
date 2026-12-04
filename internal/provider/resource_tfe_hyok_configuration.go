@@ -184,7 +184,7 @@ func (r *resourceTFEHYOKConfiguration) Schema(_ context.Context, _ resource.Sche
 				Required:    true,
 			},
 			"organization": schema.StringAttribute{
-				Description: "Name of the organization. If omitted, organization must be defined in the provider config.",
+				Description: caseInsensitiveOrganizationDescription,
 				Optional:    true,
 				Computed:    true,
 				PlanModifiers: []planmodifier.String{
@@ -300,6 +300,7 @@ func (r *resourceTFEHYOKConfiguration) Create(ctx context.Context, req resource.
 	}
 
 	result := modelFromTFEHYOKConfigurationV2(hyokEnvelope.GetData(), plan.OIDCConfigurationType.ValueString())
+	result.Organization = preserveOrganizationCase(plan.Organization, result.Organization.ValueString())
 	resp.Diagnostics.Append(resp.State.Set(ctx, result)...)
 }
 
@@ -346,6 +347,7 @@ func (r *resourceTFEHYOKConfiguration) Read(ctx context.Context, req resource.Re
 	}
 
 	result := modelFromTFEHYOKConfigurationV2(hyokEnvelope.GetData(), oidcType)
+	result.Organization = preserveOrganizationCase(state.Organization, result.Organization.ValueString())
 	resp.Diagnostics.Append(resp.State.Set(ctx, result)...)
 }
 
@@ -383,6 +385,7 @@ func (r *resourceTFEHYOKConfiguration) Update(ctx context.Context, req resource.
 	}
 
 	result := modelFromTFEHYOKConfigurationV2(hyokEnvelope.GetData(), plan.OIDCConfigurationType.ValueString())
+	result.Organization = preserveOrganizationCase(plan.Organization, result.Organization.ValueString())
 	resp.Diagnostics.Append(resp.State.Set(ctx, result)...)
 }
 

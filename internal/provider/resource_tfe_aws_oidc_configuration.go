@@ -74,7 +74,7 @@ func (r *resourceTFEAWSOIDCConfiguration) Schema(_ context.Context, _ resource.S
 				Required:    true,
 			},
 			"organization": schema.StringAttribute{
-				Description: "Name of the organization. If omitted, organization must be defined in the provider config.",
+				Description: caseInsensitiveOrganizationDescription,
 				Optional:    true,
 				Computed:    true,
 				PlanModifiers: []planmodifier.String{
@@ -134,6 +134,7 @@ func (r *resourceTFEAWSOIDCConfiguration) Create(ctx context.Context, req resour
 	}
 
 	result := modelFromTFEAWSOIDCConfiguration(oidc)
+	result.Organization = preserveOrganizationCase(plan.Organization, result.Organization.ValueString())
 	resp.Diagnostics.Append(resp.State.Set(ctx, result)...)
 }
 
@@ -172,6 +173,7 @@ func (r *resourceTFEAWSOIDCConfiguration) Read(ctx context.Context, req resource
 	}
 
 	result := modelFromTFEAWSOIDCConfiguration(oidc)
+	result.Organization = preserveOrganizationCase(state.Organization, result.Organization.ValueString())
 	resp.Diagnostics.Append(resp.State.Set(ctx, result)...)
 }
 
@@ -217,6 +219,7 @@ func (r *resourceTFEAWSOIDCConfiguration) Update(ctx context.Context, req resour
 	}
 
 	result := modelFromTFEAWSOIDCConfiguration(oidc)
+	result.Organization = preserveOrganizationCase(plan.Organization, result.Organization.ValueString())
 	resp.Diagnostics.Append(resp.State.Set(ctx, result)...)
 }
 

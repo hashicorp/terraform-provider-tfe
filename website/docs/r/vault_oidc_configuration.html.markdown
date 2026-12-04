@@ -40,7 +40,7 @@ resource "tfe_vault_oidc_configuration" "example" {
 
 - `auth_path` (String) The mount path of the JWT authentication method. Defaults to `"jwt"`.
 - `encoded_cacert` (String) A base64 encoded certificate which can be used to authenticate your Vault certificate. Only needed for self-hosted Vault Enterprise instances with a self-signed certificate.
-- `organization` (String) Name of the organization. If omitted, organization must be defined in the provider config.
+- `organization` (String) Name of the organization. If omitted, organization must be defined in the provider config. Organization names are case-insensitive, and the value is kept in state as configured. Changing only its case forces a replacement. Import records the organization's name in lowercase, so after an import, configure the name in lowercase (for example with `lower()`) to avoid a replacement.
 
 ### Read-Only
 

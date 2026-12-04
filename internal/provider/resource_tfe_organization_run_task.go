@@ -180,7 +180,7 @@ func (r *resourceOrgRunTask) Schema(ctx context.Context, req resource.SchemaRequ
 				Required:    true,
 			},
 			"organization": schema.StringAttribute{
-				Description: "Name of the organization. If omitted, organization must be defined in the provider config.",
+				Description: caseInsensitiveOrganizationDescription,
 				Optional:    true,
 				Computed:    true,
 				// From ForceNew: true,
@@ -276,6 +276,7 @@ func (r *resourceOrgRunTask) Read(ctx context.Context, req resource.ReadRequest,
 
 	// update state
 	result := modelFromTFEOrganizationRunTask(taskEnvelope.GetData(), state.HMACKey, state.HMACKeyWOVersion)
+	result.Organization = preserveOrganizationCase(state.Organization, result.Organization.ValueString())
 	// Save updated data into Terraform state
 	resp.Diagnostics.Append(resp.State.Set(ctx, &result)...)
 }
@@ -323,6 +324,7 @@ func (r *resourceOrgRunTask) Create(ctx context.Context, req resource.CreateRequ
 	}
 
 	result := modelFromTFEOrganizationRunTask(taskEnvelope.GetData(), plan.HMACKey, config.HMACKeyWOVersion)
+	result.Organization = preserveOrganizationCase(plan.Organization, result.Organization.ValueString())
 
 	// Save data into Terraform state
 	resp.Diagnostics.Append(resp.State.Set(ctx, &result)...)
@@ -372,6 +374,7 @@ func (r *resourceOrgRunTask) Update(ctx context.Context, req resource.UpdateRequ
 	}
 
 	result := modelFromTFEOrganizationRunTask(taskEnvelope.GetData(), plan.HMACKey, config.HMACKeyWOVersion)
+	result.Organization = preserveOrganizationCase(plan.Organization, result.Organization.ValueString())
 	// Save data into Terraform state
 	resp.Diagnostics.Append(resp.State.Set(ctx, &result)...)
 }
