@@ -1,64 +1,53 @@
 // Copyright IBM Corp. 2018, 2026
 // SPDX-License-Identifier: MPL-2.0
 
-// NOTE: This is a legacy resource and should be migrated to the Plugin
-// Framework if substantial modifications are planned. See
-// docs/new-resources.md if planning to use this code as boilerplate for
-// a new resource.
-
 package provider
 
 import (
+	"context"
 	"errors"
 	"fmt"
-	"log"
-	"strings"
-	"time"
 
-	tfe "github.com/hashicorp/go-tfe/v2"
+	"github.com/hashicorp/go-tfe/v2"
 	"github.com/hashicorp/go-tfe/v2/api/models"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
 
-func resourceTFERunTrigger() *schema.Resource {
-	return &schema.Resource{
-		Description: "Manages run triggers." +
-			"\n\nHCP Terraform provides a way to connect your workspace to one or more workspaces within your organization, known as \"source workspaces\". These connections, called run triggers, allow runs to queue automatically in your workspace on successful apply of runs in any of the source workspaces. You can connect your workspace to up to 20 source workspaces.",
-
-		Create: resourceTFERunTriggerCreate,
-		Read:   resourceTFERunTriggerRead,
-		Delete: resourceTFERunTriggerDelete,
-		Importer: &schema.ResourceImporter{
-			StateContext: schema.ImportStatePassthroughContext,
-		},
-
-		Schema: map[string]*schema.Schema{
-			"id": {
-				Description: "The ID of the run trigger.",
-				Type:        schema.TypeString,
-				Computed:    true,
-			},
-
-			"workspace_id": {
-				Description: "The ID of the workspace that owns the run trigger. This is the workspace where runs will be triggered.",
-				Type:        schema.TypeString,
-				Required:    true,
-				ForceNew:    true,
-			},
-			"sourceable_id": {
-				Description: "The ID of the sourceable. The sourceable must be a workspace.",
-				Type:        schema.TypeString,
-				Required:    true,
-				ForceNew:    true,
-			},
-		},
-	}
+type resourceTFERunTrigger struct {
+	config ConfiguredClient
 }
 
-// newRunTriggerCreateEnvelope builds the request body for creating a run trigger. The sourceable
-// relationship is the only writable part of a run trigger; everything else is server-computed.
-func newRunTriggerCreateEnvelope(sourceableID string) *models.RunTriggersEnvelope {
+type modelTFERunTrigger struct {
+	ID           types.String `tfsdk:"id"`
+	WorkspaceID  types.String `tfsdk:"workspace_id"`
+	SourceableID types.String `tfsdk:"sourceable_id"`
+}
+
+func NewRunTriggerResource() resource.Resource {
+	return &resourceTFERunTrigger{}
+}
+
+func modelFromRunTrigger(env models.RunTriggersEnvelopeable) (modelTFERunTrigger, error) {
+	if env == nil || env.GetData() == nil {
+		return modelTFERunTrigger{}, fmt.Errorf("Run trigger response did not contain any data")
+	}
+	data := env.GetData()
+	rels := data.GetRelationships()
+
+	return modelTFERunTrigger{
+		ID:           types.StringValue(valueOrZero(data.GetId())),
+		WorkspaceID:  types.StringValue(runTriggerWorkspaceID(rels)),
+		SourceableID: types.StringValue(runTriggerSourceableID(rels)),
+	}, nil
+}
+
+func runTriggerEnvelope(sourceableID string) *models.RunTriggersEnvelope {
 	sourceableData := models.NewWorkspacesHasOne_data()
 	sourceableData.SetId(&sourceableID)
 	wsType := models.WORKSPACES_WORKSPACESIDENTIFIER_TYPE
@@ -79,65 +68,163 @@ func newRunTriggerCreateEnvelope(sourceableID string) *models.RunTriggersEnvelop
 	return envelope
 }
 
-func resourceTFERunTriggerCreate(d *schema.ResourceData, meta interface{}) error {
-	config := meta.(ConfiguredClient)
+var (
+	_ resource.Resource              = &resourceTFERunTrigger{}
+	_ resource.ResourceWithConfigure = &resourceTFERunTrigger{}
+)
 
-	// Get attributes
-	workspaceID := d.Get("workspace_id").(string)
-	sourceableID := d.Get("sourceable_id").(string)
-
-	envelope := newRunTriggerCreateEnvelope(sourceableID)
-
-	log.Printf("[DEBUG] Create run trigger on workspace %s with sourceable %s", workspaceID, sourceableID)
-	err := retry.Retry(1*time.Minute, func() *retry.RetryError {
-		runTriggerEnvelope, err := config.ClientV2.API.Workspaces().ByWorkspace_id(workspaceID).RunTriggers().Post(ctx, envelope, nil)
-		if err == nil {
-			if runTriggerEnvelope == nil || runTriggerEnvelope.GetData() == nil || runTriggerEnvelope.GetData().GetId() == nil {
-				return retry.NonRetryableError(errors.New("no run trigger data was returned by the API"))
-			}
-			d.SetId(*runTriggerEnvelope.GetData().GetId())
-			return nil
-		}
-
-		if strings.Contains(err.Error(), "Run Trigger creation locked") {
-			log.Printf("[DEBUG] Run triggers are locked for workspace %s, will retry", workspaceID)
-			return retry.RetryableError(err)
-		}
-
-		return retry.NonRetryableError(err)
-	})
-
-	if err != nil {
-		return fmt.Errorf("Error creating run trigger on workspace %s with sourceable %s: %w", workspaceID, sourceableID, err)
-	}
-
-	return resourceTFERunTriggerRead(d, meta)
+// Metadata implements resource.Resource
+func (r *resourceTFERunTrigger) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
+	resp.TypeName = req.ProviderTypeName + "_run_trigger"
 }
 
-func resourceTFERunTriggerRead(d *schema.ResourceData, meta interface{}) error {
-	config := meta.(ConfiguredClient)
+// Configure implements resource.ResourceWithConfigure
+func (r *resourceTFERunTrigger) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
+	if req.ProviderData == nil {
+		return
+	}
 
-	log.Printf("[DEBUG] Read run trigger: %s", d.Id())
-	runTriggerEnvelope, err := config.ClientV2.API.RunTriggers().ById(d.Id()).Get(ctx, nil)
+	client, ok := req.ProviderData.(ConfiguredClient)
+	if !ok {
+		resp.Diagnostics.AddError(
+			"Unexpected resource Configure type",
+			fmt.Sprintf("Expected tfe.ConfiguredClient, got %T. This is a bug in the tfe provider, so please report it on GitHub.", req.ProviderData),
+		)
+		return
+	}
+	r.config = client
+}
+
+func (r *resourceTFERunTrigger) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
+	resp.Schema = schema.Schema{
+		Description: "Manages run triggers." +
+			"\n\nHCP Terraform provides a way to connect your workspace to one or more workspaces within your organization, known as \"source workspaces\". These connections, called run triggers, allow runs to queue automatically in your workspace on successful apply of runs in any of the source workspaces. You can connect your workspace to up to 20 source workspaces.",
+		Attributes: map[string]schema.Attribute{
+			"id": schema.StringAttribute{
+				Description: "The ID of the run trigger.",
+				Computed:    true,
+			},
+			"workspace_id": schema.StringAttribute{
+				Description: "The ID of the workspace that owns the run trigger. This is the workspace where runs will be triggered.",
+				Required:    true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplace(),
+				},
+			},
+			"sourceable_id": schema.StringAttribute{
+				Description: "The ID of the sourceable. The sourceable must be a workspace.",
+				Required:    true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplace(),
+				},
+			},
+		},
+	}
+}
+
+func (r *resourceTFERunTrigger) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	var plan modelTFERunTrigger
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	workspaceID := plan.WorkspaceID.ValueString()
+	sourceableID := plan.SourceableID.ValueString()
+
+	envelope := runTriggerEnvelope(sourceableID)
+
+	tflog.Debug(ctx, "Creating run trigger")
+	result, err := r.config.ClientV2.API.Workspaces().ByWorkspace_id(workspaceID).RunTriggers().Post(ctx, envelope, nil)
+	if err != nil { // TO-DO: May need to add the retry logic if workspace lock or timeout is a problem here
+		resp.Diagnostics.AddError("Unable to create run trigger", err.Error())
+		return
+	}
+
+	if result == nil || result.GetData() == nil || result.GetData().GetId() == nil {
+		resp.Diagnostics.AddError("Unable to create run trigger", "No data returned by the API")
+		return
+	}
+
+	model, err := r.readRunTrigger(ctx, *result.GetData().GetId())
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to create run trigger", err.Error())
+		return
+	}
+
+	resp.Diagnostics.Append(resp.State.Set(ctx, &model)...)
+
+}
+
+func (r *resourceTFERunTrigger) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	var state modelTFERunTrigger
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	tflog.Debug(ctx, "Reading Run Trigger")
+
+	runTriggerID := state.ID.ValueString()
+	result, err := r.readRunTrigger(ctx, runTriggerID)
 	if err != nil {
 		if errors.Is(err, tfe.ErrNotFound) {
-			log.Printf("[DEBUG] run trigger %s no longer exists", d.Id())
-			d.SetId("")
-			return nil
+			tflog.Debug(ctx, fmt.Sprintf("Run trigger %s no longer exists", runTriggerID))
+			resp.State.RemoveResource(ctx)
+			return
 		}
-		return fmt.Errorf("Error reading run trigger %s: %w", d.Id(), err)
-	}
-	if runTriggerEnvelope == nil || runTriggerEnvelope.GetData() == nil {
-		log.Printf("[DEBUG] run trigger %s no longer exists", d.Id())
-		d.SetId("")
-		return nil
+
+		resp.Diagnostics.AddError("Error reading Run Trigger", "Could not read Run Trigger, unexpected error: "+err.Error())
+		return
 	}
 
-	relationships := runTriggerEnvelope.GetData().GetRelationships()
-	d.Set("workspace_id", runTriggerWorkspaceID(relationships))
-	d.Set("sourceable_id", runTriggerSourceableID(relationships))
+	diags := resp.State.Set(ctx, &result)
+	resp.Diagnostics.Append(diags...)
+}
 
-	return nil
+func (r *resourceTFERunTrigger) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	// If the resource does not support modification and should always be recreated on
+	// configuration value updates, the Update logic can be left empty and ensure all
+	// configurable schema attributes implement the resource.RequiresReplace()
+	// attribute plan modifier.
+	resp.Diagnostics.AddError("Update not supported", "The update operation is not supported on this resource. This is a bug in the provider.")
+}
+
+func (r *resourceTFERunTrigger) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	var state modelTFERunTrigger
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	runTriggerID := state.ID.ValueString()
+
+	tflog.Debug(ctx, "Deleting run trigger")
+	err := r.config.ClientV2.API.RunTriggers().ById(runTriggerID).Delete(ctx, nil)
+	if err != nil {
+		if errors.Is(err, tfe.ErrNotFound) {
+			return
+		}
+		resp.Diagnostics.AddError("Error deleting run trigger", err.Error())
+		return
+	}
+}
+
+func (r *resourceTFERunTrigger) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
+}
+
+func (r *resourceTFERunTrigger) readRunTrigger(ctx context.Context, rtID string) (modelTFERunTrigger, error) {
+	runTriggerEnvelope, err := r.config.ClientV2.API.RunTriggers().ById(rtID).Get(ctx, nil)
+	if err != nil {
+		return modelTFERunTrigger{}, err
+	}
+
+	result, err := modelFromRunTrigger(runTriggerEnvelope)
+	if err != nil {
+		return result, tfe.ErrNotFound
+	}
+
+	return result, nil
 }
 
 func runTriggerWorkspaceID(relationships models.RunTriggers_relationshipsable) string {
@@ -152,19 +239,4 @@ func runTriggerSourceableID(relationships models.RunTriggers_relationshipsable) 
 		return ""
 	}
 	return valueOrZero(relationships.GetSourceable().GetData().GetId())
-}
-
-func resourceTFERunTriggerDelete(d *schema.ResourceData, meta interface{}) error {
-	config := meta.(ConfiguredClient)
-
-	log.Printf("[DEBUG] Delete run trigger: %s", d.Id())
-	err := config.ClientV2.API.RunTriggers().ById(d.Id()).Delete(ctx, nil)
-	if err != nil {
-		if errors.Is(err, tfe.ErrNotFound) {
-			return nil
-		}
-		return fmt.Errorf("Error deleting run trigger %s: %w", d.Id(), err)
-	}
-
-	return nil
 }
