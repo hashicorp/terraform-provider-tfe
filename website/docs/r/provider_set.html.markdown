@@ -84,7 +84,7 @@ resource "tfe_provider_set" "write_only" {
 
 - `description` (String) The description of the provider set.
 - `global` (Boolean) Whether the provider set applies globally. Defaults to `false`. When `global` is `false` or omitted, at least one of `workspace_ids` or `project_ids` must be set.
-- `organization` (String) Name of the organization. If omitted, organization must be defined in the provider config. Organization names are case-insensitive, and the value is kept in state as configured. Changing only its case forces a replacement. Import records the organization's name in lowercase, so after an import, configure the name in lowercase (for example with `lower()`) to avoid a replacement.
+- `organization` (String) Name of the organization. If omitted, organization must be defined in the provider config. Organization names are case-insensitive, and the value is kept in state as configured. Changing only its case forces a replacement. Import records the organization's name in lowercase, so after an import, configure the name in lowercase to avoid a replacement.
 - `priority` (Boolean) Whether the provider set takes priority over provider sets with more specific scopes. Defaults to `false`.
 - `project_ids` (Set of String) IDs of the projects attached to the provider set. Required if `global` is `false` or omitted and `workspace_ids` is not set. Cannot be set if `global` is `true`.
 - `provider_config_hcl` (String) The provider configuration HCL stored in Terraform state.

@@ -45,7 +45,7 @@ resource "tfe_project" "test" {
 - `auto_destroy_activity_duration` (String) A duration string for all workspaces in the project, representing time after each workspace's activity when an auto-destroy run will be triggered.
 - `description` (String) Description of the project.
 - `ignore_additional_tags` (Boolean) Explicitly ignores `tags` not defined by config so they will not be overwritten by the configured tags. This creates exceptional behaviour in Terraform with respect to `tags` and is not recommended. This value must be applied before it will be used.
-- `organization` (String) Name of the organization. If omitted, organization must be defined in the provider config. Organization names are case-insensitive, and the value is kept in state as configured. Changing only its case forces a replacement. Import records the organization's name in lowercase, so after an import, configure the name in lowercase (for example with `lower()`) to avoid a replacement.
+- `organization` (String) Name of the organization. If omitted, organization must be defined in the provider config. Organization names are case-insensitive, and the value is kept in state as configured. Changing only its case forces a replacement. Import records the organization's name in lowercase, so after an import, configure the name in lowercase to avoid a replacement.
 - `tags` (Map of String) A map of key-value tags to add to the project.
 
 ### Read-Only

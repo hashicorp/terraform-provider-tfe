@@ -43,7 +43,7 @@ resource "tfe_registry_provider" "example" {
 ### Optional
 
 - `namespace` (String) The namespace of the provider. Required if `registry_name` is `public`, otherwise it can't be configured, and it will be set to same value as the `organization`.
-- `organization` (String) Name of the organization. If omitted, organization must be defined in the provider config. Organization names are case-insensitive, and the value is kept in state as configured. Changing only its case forces a replacement. Import records the organization's name in lowercase, so after an import, configure the name in lowercase (for example with `lower()`) to avoid a replacement.
+- `organization` (String) Name of the organization. If omitted, organization must be defined in the provider config. Organization names are case-insensitive, and the value is kept in state as configured. Changing only its case forces a replacement. Import records the organization's name in lowercase, so after an import, configure the name in lowercase to avoid a replacement.
 - `registry_name` (String) Whether this is a publicly maintained provider or private. Must be either `public` or `private`.
 
 ### Read-Only

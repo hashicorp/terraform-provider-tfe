@@ -53,7 +53,7 @@ resource "tfe_hyok_configuration" "example" {
 ### Optional
 
 - `kms_options` (Block, Optional) Optional object used to specify additional fields for some key management services. (see [below for nested schema](#nestedblock--kms_options))
-- `organization` (String) Name of the organization. If omitted, organization must be defined in the provider config. Organization names are case-insensitive, and the value is kept in state as configured. Changing only its case forces a replacement. Import records the organization's name in lowercase, so after an import, configure the name in lowercase (for example with `lower()`) to avoid a replacement.
+- `organization` (String) Name of the organization. If omitted, organization must be defined in the provider config. Organization names are case-insensitive, and the value is kept in state as configured. Changing only its case forces a replacement. Import records the organization's name in lowercase, so after an import, configure the name in lowercase to avoid a replacement.
 
 ### Read-Only
 

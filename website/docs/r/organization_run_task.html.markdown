@@ -62,7 +62,7 @@ resource "tfe_organization_run_task" "example" {
 - `hmac_key` (String, Sensitive) HMAC key to verify run task. Conflicts with `hmac_key_wo`.
 - `hmac_key_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) HMAC key in write-only mode. Either `hmac_key` or `hmac_key_wo` can be provided, but not both. Must be used with `hmac_key_wo_version`.
 - `hmac_key_wo_version` (Number) Version of the write-only HMAC key to trigger updates.
-- `organization` (String) Name of the organization. If omitted, organization must be defined in the provider config. Organization names are case-insensitive, and the value is kept in state as configured. Changing only its case forces a replacement. Import records the organization's name in lowercase, so after an import, configure the name in lowercase (for example with `lower()`) to avoid a replacement.
+- `organization` (String) Name of the organization. If omitted, organization must be defined in the provider config. Organization names are case-insensitive, and the value is kept in state as configured. Changing only its case forces a replacement. Import records the organization's name in lowercase, so after an import, configure the name in lowercase to avoid a replacement.
 
 ### Read-Only
 
