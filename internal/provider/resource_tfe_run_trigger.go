@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/hashicorp/go-tfe/v2"
 	"github.com/hashicorp/go-tfe/v2/api/models"
@@ -17,6 +19,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
 )
 
 type resourceTFERunTrigger struct {
@@ -47,7 +50,7 @@ func modelFromRunTrigger(env models.RunTriggersEnvelopeable) (modelTFERunTrigger
 	}, nil
 }
 
-func runTriggerEnvelope(sourceableID string) *models.RunTriggersEnvelope {
+func runTriggerCreateEnvelope(sourceableID string) *models.RunTriggersEnvelope { // TO-DO: if this is just for create, add that to name
 	sourceableData := models.NewWorkspacesHasOne_data()
 	sourceableData.SetId(&sourceableID)
 	wsType := models.WORKSPACES_WORKSPACESIDENTIFIER_TYPE
@@ -132,19 +135,34 @@ func (r *resourceTFERunTrigger) Create(ctx context.Context, req resource.CreateR
 	workspaceID := plan.WorkspaceID.ValueString()
 	sourceableID := plan.SourceableID.ValueString()
 
-	envelope := runTriggerEnvelope(sourceableID)
+	envelope := runTriggerCreateEnvelope(sourceableID)
 
 	tflog.Debug(ctx, "Creating run trigger")
-	result, err := r.config.ClientV2.API.Workspaces().ByWorkspace_id(workspaceID).RunTriggers().Post(ctx, envelope, nil)
-	if err != nil { // TO-DO: May need to add the retry logic if workspace lock or timeout is a problem here
-		resp.Diagnostics.AddError("Unable to create run trigger", err.Error())
+	var result models.RunTriggersEnvelopeable
+	err := retry.RetryContext(ctx, 1*time.Minute, func() *retry.RetryError {
+		r, postErr := r.config.ClientV2.API.Workspaces().ByWorkspace_id(workspaceID).RunTriggers().Post(ctx, envelope, nil)
+		if postErr == nil {
+			if r == nil || r.GetData() == nil || r.GetData().GetId() == nil {
+				return retry.NonRetryableError(errors.New("no run trigger data was returned by the API"))
+			}
+
+			result = r
+			return nil
+		}
+
+		if strings.Contains(postErr.Error(), "Run trigger creation locked") {
+			tflog.Debug(ctx, "Unable to create run trigger: workspace locked")
+			return retry.RetryableError(postErr)
+		}
+
+		return retry.NonRetryableError(postErr)
+	})
+
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to create run trigger", fmt.Sprintf("Error creating run trigger on workspace %s with sourceable %s", workspaceID, sourceableID))
 		return
 	}
 
-	if result == nil || result.GetData() == nil || result.GetData().GetId() == nil {
-		resp.Diagnostics.AddError("Unable to create run trigger", "No data returned by the API")
-		return
-	}
 
 	model, err := r.readRunTrigger(ctx, *result.GetData().GetId())
 	if err != nil {
