@@ -37,7 +37,6 @@ var (
 		"tfe_project_policy_set",
 		"tfe_project_variable_set",
 		"tfe_registry_module",
-		"tfe_run_trigger",
 		"tfe_sentinel_policy",
 		"tfe_team",
 		"tfe_team_access",
