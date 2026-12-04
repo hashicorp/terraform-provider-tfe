@@ -88,7 +88,7 @@ func (r *resourceTFERegistryProvider) Schema(ctx context.Context, req resource.S
 				},
 			},
 			"organization": schema.StringAttribute{
-				Description: "Name of the organization. If omitted, organization must be defined in the provider config.",
+				Description: caseInsensitiveOrganizationDescription,
 				Optional:    true,
 				Computed:    true,
 				Validators: []validator.String{
@@ -274,6 +274,7 @@ func (r *resourceTFERegistryProvider) Create(ctx context.Context, req resource.C
 	}
 
 	result := modelFromTFERegistryProvider(provider)
+	result.Organization = preserveOrganizationCase(plan.Organization, result.Organization.ValueString())
 
 	// Save data into Terraform state
 	resp.Diagnostics.Append(resp.State.Set(ctx, &result)...)
@@ -326,6 +327,7 @@ func (r *resourceTFERegistryProvider) Read(ctx context.Context, req resource.Rea
 	}
 
 	result := modelFromTFERegistryProvider(provider)
+	result.Organization = preserveOrganizationCase(state.Organization, result.Organization.ValueString())
 
 	// Save updated data into Terraform state
 	resp.Diagnostics.Append(resp.State.Set(ctx, &result)...)

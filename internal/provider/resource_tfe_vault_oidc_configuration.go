@@ -99,7 +99,7 @@ func (r *resourceTFEVaultOIDCConfiguration) Schema(_ context.Context, _ resource
 				Default:     stringdefault.StaticString(""),
 			},
 			"organization": schema.StringAttribute{
-				Description: "Name of the organization. If omitted, organization must be defined in the provider config.",
+				Description: caseInsensitiveOrganizationDescription,
 				Optional:    true,
 				Computed:    true,
 				PlanModifiers: []planmodifier.String{
@@ -168,6 +168,7 @@ func (r *resourceTFEVaultOIDCConfiguration) Create(ctx context.Context, req reso
 	}
 
 	result := modelFromTFEVaultOIDCConfiguration(oidc)
+	result.Organization = preserveOrganizationCase(plan.Organization, result.Organization.ValueString())
 	resp.Diagnostics.Append(resp.State.Set(ctx, result)...)
 }
 
@@ -206,6 +207,7 @@ func (r *resourceTFEVaultOIDCConfiguration) Read(ctx context.Context, req resour
 	}
 
 	result := modelFromTFEVaultOIDCConfiguration(oidc)
+	result.Organization = preserveOrganizationCase(state.Organization, result.Organization.ValueString())
 	resp.Diagnostics.Append(resp.State.Set(ctx, result)...)
 }
 
@@ -260,6 +262,7 @@ func (r *resourceTFEVaultOIDCConfiguration) Update(ctx context.Context, req reso
 	}
 
 	result := modelFromTFEVaultOIDCConfiguration(oidc)
+	result.Organization = preserveOrganizationCase(plan.Organization, result.Organization.ValueString())
 	resp.Diagnostics.Append(resp.State.Set(ctx, result)...)
 }
 

@@ -118,7 +118,7 @@ func (r *resourceTFEProviderSet) Schema(ctx context.Context, req resource.Schema
 				Default:     booldefault.StaticBool(false),
 			},
 			"organization": schema.StringAttribute{
-				Description: "Name of the organization. If omitted, organization must be defined in the provider config.",
+				Description: caseInsensitiveOrganizationDescription,
 				Optional:    true,
 				Computed:    true,
 				PlanModifiers: []planmodifier.String{
@@ -613,6 +613,7 @@ func (r *resourceTFEProviderSet) Create(ctx context.Context, req resource.Create
 	}
 
 	result, diags := modelFromTFEProviderSet(ctx, psEnvelope.GetData(), config.ProviderConfigHCLWOVersion)
+	result.Organization = preserveOrganizationCase(plan.Organization, result.Organization.ValueString())
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -667,6 +668,7 @@ func (r *resourceTFEProviderSet) Read(ctx context.Context, req resource.ReadRequ
 
 	// update state
 	result, diags := modelFromTFEProviderSet(ctx, psEnvelope.GetData(), state.ProviderConfigHCLWOVersion)
+	result.Organization = preserveOrganizationCase(state.Organization, result.Organization.ValueString())
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -734,6 +736,7 @@ func (r *resourceTFEProviderSet) Update(ctx context.Context, req resource.Update
 	}
 
 	result, diags := modelFromTFEProviderSet(ctx, psEnvelope.GetData(), config.ProviderConfigHCLWOVersion)
+	result.Organization = preserveOrganizationCase(plan.Organization, result.Organization.ValueString())
 	resp.Diagnostics.Append(diags...)
 	if diags.HasError() {
 		return

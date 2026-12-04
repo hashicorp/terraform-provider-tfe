@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"strings"
 	"testing"
 
 	tfe "github.com/hashicorp/go-tfe"
@@ -1050,4 +1051,46 @@ provider "aws" {
 }
 EOT
 }`, organization, providerSource)
+}
+
+func TestAccTFEProviderSet_organizationCaseInsensitive(t *testing.T) {
+	skipUnlessBeta(t)
+	orgName := fmt.Sprintf("tst-terraform-%s", randomString(t))
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccMuxedProviders,
+		CheckDestroy:             testAccCheckTFEProviderSetDestroy,
+		Steps: []resource.TestStep{
+			// The configured organization differs from the canonical name only by
+			// case: apply succeeds, keeps the configured value and the next plan
+			// is empty (checked by the test framework after every apply).
+			{
+				Config: testAccTFEProviderSet_organizationCase(orgName, "upper(tfe_organization.foobar.name)"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("tfe_provider_set.foobar", "organization", strings.ToUpper(orgName)),
+				),
+			},
+		},
+	})
+}
+
+func testAccTFEProviderSet_organizationCase(orgName, orgExpr string) string {
+	return fmt.Sprintf(`
+resource "tfe_organization" "foobar" {
+  name  = "%s"
+  email = "admin@tfe.local"
+}
+
+resource "tfe_provider_set" "foobar" {
+  name                = "tst-terraform"
+  organization        = %s
+  provider_source     = "registry.terraform.io/hashicorp/aws"
+  global              = true
+  provider_config_hcl = <<-EOT
+provider "aws" {
+  region = "us-east-1"
+}
+EOT
+}`, orgName, orgExpr)
 }

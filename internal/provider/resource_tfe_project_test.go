@@ -9,10 +9,12 @@ import (
 	"math/rand"
 	"os"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/statecheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 
@@ -715,4 +717,89 @@ func testAccCheckTFEProjectAttributesUpdated(
 
 		return nil
 	}
+}
+
+func TestAccTFEProject_organizationCaseInsensitive(t *testing.T) {
+	rInt := rand.New(rand.NewSource(time.Now().UnixNano())).Int()
+	orgName := fmt.Sprintf("tst-terraform-%d", rInt)
+	otherOrgName := fmt.Sprintf("tst-terraform-other-%d", rInt)
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccMuxedProviders,
+		CheckDestroy:             testAccCheckTFEProjectDestroy,
+		Steps: []resource.TestStep{
+			// The configured organization differs from the canonical name only by
+			// case: apply succeeds, keeps the configured value and the next plan
+			// is empty (checked by the test framework after every apply).
+			{
+				Config: testAccTFEProject_organizationCase(rInt, "upper(tfe_organization.foobar.name)"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("tfe_project.foobar", "organization", strings.ToUpper(orgName)),
+				),
+			},
+			// A real change of organization still forces replacement.
+			{
+				Config: testAccTFEProject_organizationCase(rInt, "tfe_organization.other.name"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("tfe_project.foobar", plancheck.ResourceActionDestroyBeforeCreate),
+					},
+				},
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("tfe_project.foobar", "organization", otherOrgName),
+				),
+			},
+		},
+	})
+}
+
+func testAccTFEProject_organizationCase(rInt int, orgExpr string) string {
+	return fmt.Sprintf(`
+resource "tfe_organization" "foobar" {
+  name  = "tst-terraform-%d"
+  email = "admin@company.com"
+}
+
+resource "tfe_organization" "other" {
+  name  = "tst-terraform-other-%d"
+  email = "admin@company.com"
+}
+
+resource "tfe_project" "foobar" {
+  organization = %s
+  name         = "projecttest"
+}`, rInt, rInt, orgExpr)
+}
+
+func TestAccTFEProject_organizationCaseUpgrade(t *testing.T) {
+	rInt := rand.New(rand.NewSource(time.Now().UnixNano())).Int()
+	config := testAccTFEProject_basic(rInt)
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:     func() { testAccPreCheck(t) },
+		CheckDestroy: testAccCheckTFEProjectDestroy,
+		Steps: []resource.TestStep{
+			// A project created by the last release with the canonical organization
+			// name sees no plan changes after upgrading.
+			{
+				ExternalProviders: map[string]resource.ExternalProvider{
+					"tfe": {
+						Source:            "hashicorp/tfe",
+						VersionConstraint: "0.84.0",
+					},
+				},
+				Config: config,
+			},
+			{
+				ProtoV6ProviderFactories: testAccMuxedProviders,
+				Config:                   config,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+			},
+		},
+	})
 }

@@ -66,7 +66,7 @@ generate_augmented_schema() {
   local provider_dir provider_name provider_short_name os_arch plugin_dir provider_binary jq_tmp_file
 
   provider_dir="$(pwd)"
-  provider_name="$(basename "$provider_dir")"
+  provider_name="terraform-provider-tfe"
   provider_short_name="${provider_name#terraform-provider-}"
 
   os_arch="$(go env GOOS)_$(go env GOARCH)"
