@@ -108,6 +108,7 @@
     "tfe_provider_set",
     "tfe_registry_artifact_tag",
     "tfe_sentinel_version",
+    "tfe_tdp_addon_definition",
     "tfe_team",
     "tfe_terraform_version",
     "tfe_tfpolicy_version",

@@ -132,7 +132,7 @@ func (r *resourceTFETDPAddonDefinition) Schema(ctx context.Context, req resource
 				Optional:    true,
 				Computed:    true,
 				Default:     stringdefault.StaticString(""),
-				Description: "Description of the add-on definition.",
+				Description: "Description of the add-on definition. Defaults to an empty string.",
 				Validators:  []validator.String{stringvalidator.LengthAtMost(512)},
 			},
 			"module_source": schema.StringAttribute{
@@ -150,7 +150,7 @@ func (r *resourceTFETDPAddonDefinition) Schema(ctx context.Context, req resource
 				Optional:    true,
 				Computed:    true,
 				Default:     stringdefault.StaticString(""),
-				Description: "README template used for add-ons.",
+				Description: "README template used for add-ons. Defaults to an empty string.",
 			},
 			"created_at": schema.StringAttribute{
 				Computed:      true,

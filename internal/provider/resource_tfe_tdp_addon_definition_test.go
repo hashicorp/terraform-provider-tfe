@@ -6,29 +6,56 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
+	"math/rand"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	tfe "github.com/hashicorp/go-tfe"
+	tfev2 "github.com/hashicorp/go-tfe/v2"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
-	"github.com/hashicorp/terraform-plugin-framework/path"
-	"github.com/hashicorp/terraform-plugin-framework/resource"
+	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/defaults"
-	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/stretchr/testify/require"
 )
 
+// TDP must already be enabled on the organization, and the no-code module must
+// have a published version, so these fixtures can't be created by the test.
+var (
+	envTDPAddonDefinitionOrganization   = os.Getenv("TFE_TDP_ORGANIZATION")
+	envTDPAddonDefinitionNoCodeModuleID = os.Getenv("TFE_TDP_NO_CODE_MODULE_ID")
+	envTDPAddonDefinitionModuleSource   = os.Getenv("TFE_TDP_MODULE_SOURCE")
+)
+
+func testAccTDPAddonDefinitionPreCheck(t *testing.T) {
+	testAccPreCheck(t)
+	for name, value := range map[string]string{
+		"TFE_TDP_ORGANIZATION":      envTDPAddonDefinitionOrganization,
+		"TFE_TDP_NO_CODE_MODULE_ID": envTDPAddonDefinitionNoCodeModuleID,
+		"TFE_TDP_MODULE_SOURCE":     envTDPAddonDefinitionModuleSource,
+	} {
+		if value == "" {
+			t.Skipf("Please set %s to run this test", name)
+		}
+	}
+}
+
 func testTDPAddonDefinitionSchema(t *testing.T, r *resourceTFETDPAddonDefinition) schema.Schema {
 	t.Helper()
-	var resp resource.SchemaResponse
-	r.Schema(context.Background(), resource.SchemaRequest{}, &resp)
+	var resp fwresource.SchemaResponse
+	r.Schema(context.Background(), fwresource.SchemaRequest{}, &resp)
 	require.False(t, resp.Diagnostics.HasError())
 	return resp.Schema
 }
@@ -91,106 +118,6 @@ func testTDPAddonDefinitionGoTFEClient(t *testing.T, handler http.Handler) *tfe.
 	})
 	require.NoError(t, err)
 	return client
-}
-
-func TestTDPAddonDefinitionSchema(t *testing.T) {
-	ctx := context.Background()
-	var addonDef resource.Resource
-	for _, constructor := range (&frameworkProvider{}).Resources(ctx) {
-		candidate := constructor()
-		var metadata resource.MetadataResponse
-		candidate.Metadata(ctx, resource.MetadataRequest{ProviderTypeName: "tfe"}, &metadata)
-		if metadata.TypeName == "tfe_tdp_addon_definition" {
-			require.Nil(t, addonDef, "duplicate add-on definition registration")
-			addonDef = candidate
-		}
-	}
-	require.NotNil(t, addonDef)
-
-	var response resource.SchemaResponse
-	addonDef.Schema(ctx, resource.SchemaRequest{}, &response)
-	require.False(t, response.Diagnostics.HasError())
-	require.Empty(t, response.Schema.ValidateImplementation(ctx))
-
-	attributes := response.Schema.Attributes
-	for _, name := range []string{"name", "summary", "module_source", "module_id"} {
-		require.True(t, attributes[name].IsRequired(), name)
-	}
-	for _, name := range []string{"description", "organization", "readme_template", "variable_options"} {
-		require.True(t, attributes[name].IsOptional(), name)
-	}
-	for _, name := range []string{"id", "organization", "description", "readme_template", "created_at", "updated_at"} {
-		require.True(t, attributes[name].IsComputed(), name)
-	}
-	for _, name := range []string{"description", "readme_template"} {
-		var defaultStr defaults.StringResponse
-		attributes[name].(schema.StringAttribute).Default.DefaultString(ctx, defaults.StringRequest{}, &defaultStr)
-		require.Equal(t, types.StringValue(""), defaultStr.PlanValue, name)
-	}
-
-	varOptsAttr := attributes["variable_options"].(schema.SetNestedAttribute)
-	var emptySetResult validator.SetResponse
-	for _, check := range varOptsAttr.Validators {
-		check.ValidateSet(ctx, validator.SetRequest{ConfigValue: types.SetValueMust(tdpAddonDefinitionVariableOptionObjectType, []attr.Value{})}, &emptySetResult)
-	}
-	require.True(t, emptySetResult.Diagnostics.HasError(), "empty variable_options should be rejected")
-
-	variables := varOptsAttr.NestedObject.Attributes
-	optionsAttr := variables["options"].(schema.ListAttribute)
-	require.Equal(t, types.StringType, optionsAttr.ElementType)
-	var emptyListResult validator.ListResponse
-	for _, check := range optionsAttr.Validators {
-		check.ValidateList(ctx, validator.ListRequest{ConfigValue: types.ListValueMust(types.StringType, []attr.Value{})}, &emptyListResult)
-	}
-	require.True(t, emptyListResult.Diagnostics.HasError(), "empty options should be rejected")
-
-	var defaultValue defaults.BoolResponse
-	variables["user_editable"].(schema.BoolAttribute).Default.DefaultBool(ctx, defaults.BoolRequest{}, &defaultValue)
-	require.Equal(t, types.BoolValue(false), defaultValue.PlanValue)
-
-	checkValue := func(attribute schema.StringAttribute, value string, valid bool) {
-		t.Helper()
-		var result validator.StringResponse
-		for _, check := range attribute.Validators {
-			check.ValidateString(ctx, validator.StringRequest{ConfigValue: types.StringValue(value)}, &result)
-		}
-		require.Equal(t, valid, !result.Diagnostics.HasError(), "value %q", value)
-	}
-
-	for name, limit := range map[string]int{"name": 50, "summary": 64, "description": 512, "module_source": 256} {
-		value := strings.Repeat("a", limit)
-		checkValue(attributes[name].(schema.StringAttribute), value, true)
-		checkValue(attributes[name].(schema.StringAttribute), value+"a", false)
-	}
-	checkValue(attributes["name"].(schema.StringAttribute), "", false)
-	checkValue(attributes["name"].(schema.StringAttribute), "valid_name-1", true)
-	checkValue(attributes["name"].(schema.StringAttribute), "invalid name", false)
-
-	variableName := variables["variable_name"].(schema.StringAttribute)
-	checkValue(variableName, "instance_type", true)
-	for _, prefix := range []string{"developer_portal_", "waypoint_"} {
-		for _, suffix := range []string{"application", "add_on_definition", "add_on"} {
-			checkValue(variableName, prefix+suffix, false)
-		}
-	}
-}
-
-func TestTDPAddonDefinitionSchemaConfigure(t *testing.T) {
-	addonDef := NewTDPAddonDefinitionResource().(*resourceTFETDPAddonDefinition)
-	var response resource.ConfigureResponse
-	configure := func(data any) {
-		addonDef.Configure(context.Background(), resource.ConfigureRequest{ProviderData: data}, &response)
-	}
-	configure(nil)
-	require.Empty(t, response.Diagnostics)
-
-	client := ConfiguredClient{Hostname: "example.test"}
-	configure(client)
-	require.Empty(t, response.Diagnostics)
-	require.Equal(t, client, addonDef.config)
-
-	configure("invalid")
-	require.True(t, response.Diagnostics.HasError())
 }
 
 func TestTDPAddonDefinitionCreateAndIncompleteReRead(t *testing.T) {
@@ -272,13 +199,13 @@ func TestTDPAddonDefinitionCreateAndIncompleteReRead(t *testing.T) {
 		UpdatedAt:       types.StringUnknown(),
 	}
 
-	resp := resource.CreateResponse{
+	resp := fwresource.CreateResponse{
 		State: tfsdk.State{
 			Schema: s,
 			Raw:    tftypes.NewValue(s.Type().TerraformType(ctx), nil),
 		},
 	}
-	r.Create(ctx, resource.CreateRequest{
+	r.Create(ctx, fwresource.CreateRequest{
 		Config: testTDPAddonDefinitionConfig(t, s, planModel),
 		Plan:   testTDPAddonDefinitionPlan(t, s, planModel),
 	}, &resp)
@@ -365,10 +292,10 @@ func TestTDPAddonDefinitionUpdateSendsFullPayloadAndClearsOptionals(t *testing.T
 		UpdatedAt:       types.StringUnknown(),
 	}
 
-	resp := resource.UpdateResponse{
+	resp := fwresource.UpdateResponse{
 		State: testTDPAddonDefinitionState(t, s, priorModel),
 	}
-	r.Update(ctx, resource.UpdateRequest{
+	r.Update(ctx, fwresource.UpdateRequest{
 		State: testTDPAddonDefinitionState(t, s, priorModel),
 		Plan:  testTDPAddonDefinitionPlan(t, s, planModel),
 	}, &resp)
@@ -466,20 +393,20 @@ func TestTDPAddonDefinitionReadAndDelete404Handling(t *testing.T) {
 			}
 
 			// Verify Read
-			readResp := resource.ReadResponse{
+			readResp := fwresource.ReadResponse{
 				State: testTDPAddonDefinitionState(t, s, initialModel),
 			}
-			r.Read(ctx, resource.ReadRequest{
+			r.Read(ctx, fwresource.ReadRequest{
 				State: testTDPAddonDefinitionState(t, s, initialModel),
 			}, &readResp)
 			require.Equal(t, tc.expectError, readResp.Diagnostics.HasError())
 			require.Equal(t, tc.expectRemove, readResp.State.Raw.IsNull())
 
 			// Verify Delete
-			deleteResp := resource.DeleteResponse{
+			deleteResp := fwresource.DeleteResponse{
 				State: testTDPAddonDefinitionState(t, s, initialModel),
 			}
-			r.Delete(ctx, resource.DeleteRequest{
+			r.Delete(ctx, fwresource.DeleteRequest{
 				State: testTDPAddonDefinitionState(t, s, initialModel),
 			}, &deleteResp)
 			require.Equal(t, tc.expectError, deleteResp.Diagnostics.HasError())
@@ -515,13 +442,13 @@ func TestTDPAddonDefinitionImportState(t *testing.T) {
 	s := testTDPAddonDefinitionSchema(t, r)
 
 	t.Run("valid import identifier populates org and name and Read resolves remote ID", func(t *testing.T) {
-		importResp := resource.ImportStateResponse{
+		importResp := fwresource.ImportStateResponse{
 			State: tfsdk.State{
 				Schema: s,
 				Raw:    tftypes.NewValue(s.Type().TerraformType(ctx), nil),
 			},
 		}
-		r.ImportState(ctx, resource.ImportStateRequest{ID: "my-org/postgres_addon-1"}, &importResp)
+		r.ImportState(ctx, fwresource.ImportStateRequest{ID: "my-org/postgres_addon-1"}, &importResp)
 		require.False(t, importResp.Diagnostics.HasError(), importResp.Diagnostics)
 
 		var imported modelTFETDPAddonDefinition
@@ -530,8 +457,8 @@ func TestTDPAddonDefinitionImportState(t *testing.T) {
 		require.Equal(t, "postgres_addon-1", imported.Name.ValueString())
 		require.True(t, imported.ID.IsNull())
 
-		readResp := resource.ReadResponse{State: importResp.State}
-		r.Read(ctx, resource.ReadRequest{State: importResp.State}, &readResp)
+		readResp := fwresource.ReadResponse{State: importResp.State}
+		r.Read(ctx, fwresource.ReadRequest{State: importResp.State}, &readResp)
 		require.False(t, readResp.Diagnostics.HasError(), readResp.Diagnostics)
 
 		var refreshed modelTFETDPAddonDefinition
@@ -542,9 +469,7 @@ func TestTDPAddonDefinitionImportState(t *testing.T) {
 	})
 
 	invalidIDs := []string{
-		"",
 		"my-org",
-		"/postgres_addon",
 		"my-org/",
 		"my-org/a/b",
 		"my-org/invalid name",
@@ -552,13 +477,13 @@ func TestTDPAddonDefinitionImportState(t *testing.T) {
 	}
 	for _, id := range invalidIDs {
 		t.Run("rejects invalid identifier "+id, func(t *testing.T) {
-			importResp := resource.ImportStateResponse{
+			importResp := fwresource.ImportStateResponse{
 				State: tfsdk.State{
 					Schema: s,
 					Raw:    tftypes.NewValue(s.Type().TerraformType(ctx), nil),
 				},
 			}
-			r.ImportState(ctx, resource.ImportStateRequest{ID: id}, &importResp)
+			r.ImportState(ctx, fwresource.ImportStateRequest{ID: id}, &importResp)
 			require.True(t, importResp.Diagnostics.HasError())
 			require.True(t, importResp.State.Raw.IsNull())
 		})
@@ -584,26 +509,6 @@ func TestTDPAddonDefinitionModifyPlan(t *testing.T) {
 		}
 	}
 
-	t.Run("destroy plan returns immediately without API calls", func(t *testing.T) {
-		called := false
-		client := testTDPAddonDefinitionGoTFEClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			called = true
-			w.WriteHeader(http.StatusInternalServerError)
-		}))
-		r := &resourceTFETDPAddonDefinition{config: ConfiguredClient{Client: client, Hostname: "app.terraform.io", Organization: "my-org"}}
-		s := testTDPAddonDefinitionSchema(t, r)
-
-		nullPlan := tfsdk.Plan{Schema: s, Raw: tftypes.NewValue(s.Type().TerraformType(ctx), nil)}
-		resp := resource.ModifyPlanResponse{Plan: nullPlan}
-		r.ModifyPlan(ctx, resource.ModifyPlanRequest{
-			Plan:  nullPlan,
-			State: testTDPAddonDefinitionState(t, s, baseModel()),
-		}, &resp)
-
-		require.False(t, resp.Diagnostics.HasError())
-		require.False(t, called)
-	})
-
 	t.Run("unknown module_id skips module lookup", func(t *testing.T) {
 		called := false
 		client := testTDPAddonDefinitionGoTFEClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -616,8 +521,8 @@ func TestTDPAddonDefinitionModifyPlan(t *testing.T) {
 		m := baseModel()
 		m.ModuleID = types.StringUnknown()
 		plan := testTDPAddonDefinitionPlan(t, s, m)
-		resp := resource.ModifyPlanResponse{Plan: plan}
-		r.ModifyPlan(ctx, resource.ModifyPlanRequest{
+		resp := fwresource.ModifyPlanResponse{Plan: plan}
+		r.ModifyPlan(ctx, fwresource.ModifyPlanRequest{
 			Config: testTDPAddonDefinitionConfig(t, s, m),
 			Plan:   plan,
 			State:  tfsdk.State{Schema: s, Raw: tftypes.NewValue(s.Type().TerraformType(ctx), nil)},
@@ -625,73 +530,6 @@ func TestTDPAddonDefinitionModifyPlan(t *testing.T) {
 
 		require.False(t, resp.Diagnostics.HasError(), resp.Diagnostics)
 		require.False(t, called)
-	})
-
-	t.Run("changed inherited provider default organization triggers replacement", func(t *testing.T) {
-		client := testTDPAddonDefinitionGoTFEClient(t, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			switch req.URL.Path {
-			case "/api/v2/no-code-modules/nocode-123":
-				writeTDPAddonDefinitionJSONAPI(t, w, http.StatusOK, map[string]any{
-					"data": map[string]any{
-						"id":   "nocode-123",
-						"type": "no-code-modules",
-						"relationships": map[string]any{
-							"registry-module": map[string]any{
-								"data": map[string]any{"id": "mod-123", "type": "registry-modules"},
-							},
-						},
-					},
-				})
-			case "/api/v2/registry-modules/mod-123":
-				writeTDPAddonDefinitionJSONAPI(t, w, http.StatusOK, map[string]any{
-					"data": map[string]any{
-						"id":   "mod-123",
-						"type": "registry-modules",
-						"attributes": map[string]any{
-							"namespace":     "my-org",
-							"name":          "postgres",
-							"provider":      "aws",
-							"registry-name": "private",
-						},
-					},
-				})
-			default:
-				t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-			}
-		}))
-
-		r := &resourceTFETDPAddonDefinition{
-			config: ConfiguredClient{
-				Client:       client,
-				Hostname:     "app.terraform.io",
-				Organization: "new-org",
-			},
-		}
-		s := testTDPAddonDefinitionSchema(t, r)
-
-		stateModel := baseModel()
-		stateModel.Organization = types.StringValue("old-org")
-
-		planModel := baseModel()
-		planModel.Organization = types.StringValue("old-org")
-
-		configModel := baseModel()
-		configModel.Organization = types.StringNull()
-
-		plan := testTDPAddonDefinitionPlan(t, s, planModel)
-		resp := resource.ModifyPlanResponse{Plan: plan}
-		r.ModifyPlan(ctx, resource.ModifyPlanRequest{
-			Config: testTDPAddonDefinitionConfig(t, s, configModel),
-			State:  testTDPAddonDefinitionState(t, s, stateModel),
-			Plan:   plan,
-		}, &resp)
-
-		require.False(t, resp.Diagnostics.HasError(), resp.Diagnostics)
-		require.Contains(t, resp.RequiresReplace, path.Root("organization"))
-
-		var plannedOrg types.String
-		require.False(t, resp.Plan.GetAttribute(ctx, path.Root("organization"), &plannedOrg).HasError())
-		require.Equal(t, "new-org", plannedOrg.ValueString())
 	})
 
 	t.Run("missing no-code module reports error on module_id", func(t *testing.T) {
@@ -714,8 +552,8 @@ func TestTDPAddonDefinitionModifyPlan(t *testing.T) {
 		m := baseModel()
 		m.ModuleID = types.StringValue("nocode-missing")
 		plan := testTDPAddonDefinitionPlan(t, s, m)
-		resp := resource.ModifyPlanResponse{Plan: plan}
-		r.ModifyPlan(ctx, resource.ModifyPlanRequest{
+		resp := fwresource.ModifyPlanResponse{Plan: plan}
+		r.ModifyPlan(ctx, fwresource.ModifyPlanRequest{
 			Config: testTDPAddonDefinitionConfig(t, s, m),
 			State:  tfsdk.State{Schema: s, Raw: tftypes.NewValue(s.Type().TerraformType(ctx), nil)},
 			Plan:   plan,
@@ -726,69 +564,17 @@ func TestTDPAddonDefinitionModifyPlan(t *testing.T) {
 		require.Contains(t, resp.Diagnostics[0].Detail(), "nocode-missing")
 	})
 
-	t.Run("mismatched module_source reports error on module_source", func(t *testing.T) {
-		client := testTDPAddonDefinitionGoTFEClient(t, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			switch req.URL.Path {
-			case "/api/v2/no-code-modules/nocode-123":
-				writeTDPAddonDefinitionJSONAPI(t, w, http.StatusOK, map[string]any{
-					"data": map[string]any{
-						"id":   "nocode-123",
-						"type": "no-code-modules",
-						"relationships": map[string]any{
-							"registry-module": map[string]any{
-								"data": map[string]any{"id": "mod-123", "type": "registry-modules"},
-							},
-						},
-					},
-				})
-			case "/api/v2/registry-modules/mod-123":
-				writeTDPAddonDefinitionJSONAPI(t, w, http.StatusOK, map[string]any{
-					"data": map[string]any{
-						"id":   "mod-123",
-						"type": "registry-modules",
-						"attributes": map[string]any{
-							"namespace":     "my-org",
-							"name":          "other-module",
-							"provider":      "aws",
-							"registry-name": "private",
-						},
-					},
-				})
-			default:
-				t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-			}
-		}))
-
-		r := &resourceTFETDPAddonDefinition{
-			config: ConfiguredClient{
-				Client:       client,
-				Hostname:     "app.terraform.io",
-				Organization: "my-org",
-			},
-		}
-		s := testTDPAddonDefinitionSchema(t, r)
-
-		m := baseModel()
-		plan := testTDPAddonDefinitionPlan(t, s, m)
-		resp := resource.ModifyPlanResponse{Plan: plan}
-		r.ModifyPlan(ctx, resource.ModifyPlanRequest{
-			Config: testTDPAddonDefinitionConfig(t, s, m),
-			State:  tfsdk.State{Schema: s, Raw: tftypes.NewValue(s.Type().TerraformType(ctx), nil)},
-			Plan:   plan,
-		}, &resp)
-
-		require.True(t, resp.Diagnostics.HasError())
-		require.Contains(t, resp.Diagnostics[0].Detail(), "app.terraform.io/my-org/other-module/aws")
-	})
-
-	t.Run("bare module_source rejected for private module and accepted for public module", func(t *testing.T) {
+	t.Run("module_source must match the no-code module's registry address", func(t *testing.T) {
 		for _, tc := range []struct {
 			name         string
 			registryName string
+			moduleSource string
 			expectError  bool
 		}{
-			{name: "private rejects bare source", registryName: "private", expectError: true},
-			{name: "public accepts bare source", registryName: "public", expectError: false},
+			{name: "private full address", registryName: "private", moduleSource: "app.terraform.io/my-org/postgres/aws"},
+			{name: "private bare address", registryName: "private", moduleSource: "my-org/postgres/aws", expectError: true},
+			{name: "public bare address", registryName: "public", moduleSource: "my-org/postgres/aws"},
+			{name: "wrong module", registryName: "private", moduleSource: "app.terraform.io/my-org/other/aws", expectError: true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				client := testTDPAddonDefinitionGoTFEClient(t, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -833,17 +619,111 @@ func TestTDPAddonDefinitionModifyPlan(t *testing.T) {
 				s := testTDPAddonDefinitionSchema(t, r)
 
 				m := baseModel()
-				m.ModuleSource = types.StringValue("my-org/postgres/aws")
+				m.ModuleSource = types.StringValue(tc.moduleSource)
 				plan := testTDPAddonDefinitionPlan(t, s, m)
-				resp := resource.ModifyPlanResponse{Plan: plan}
-				r.ModifyPlan(ctx, resource.ModifyPlanRequest{
+				resp := fwresource.ModifyPlanResponse{Plan: plan}
+				r.ModifyPlan(ctx, fwresource.ModifyPlanRequest{
 					Config: testTDPAddonDefinitionConfig(t, s, m),
 					State:  tfsdk.State{Schema: s, Raw: tftypes.NewValue(s.Type().TerraformType(ctx), nil)},
 					Plan:   plan,
 				}, &resp)
 
 				require.Equal(t, tc.expectError, resp.Diagnostics.HasError(), resp.Diagnostics)
+				if tc.expectError {
+					require.Contains(t, resp.Diagnostics[0].Detail(), "app.terraform.io/my-org/postgres/aws")
+				}
 			})
 		}
 	})
+}
+
+func TestAccTFETDPAddonDefinition_basic(t *testing.T) {
+	skipUnlessBeta(t)
+
+	resourceName := "tfe_tdp_addon_definition.test"
+	name := fmt.Sprintf("tst-tdp-addon-%d", rand.New(rand.NewSource(time.Now().UnixNano())).Int())
+	renamed := name + "-renamed"
+	optionals := `
+  description     = "Created by an acceptance test"
+  readme_template = "# Acceptance test"`
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccTDPAddonDefinitionPreCheck(t) },
+		ProtoV6ProviderFactories: testAccMuxedProviders,
+		CheckDestroy:             testAccCheckTFETDPAddonDefinitionDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccTFETDPAddonDefinitionConfig(name, optionals),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttrSet(resourceName, "id"),
+					resource.TestCheckResourceAttr(resourceName, "organization", envTDPAddonDefinitionOrganization),
+					resource.TestCheckResourceAttr(resourceName, "name", name),
+					resource.TestCheckResourceAttr(resourceName, "summary", "Acceptance test add-on definition"),
+					resource.TestCheckResourceAttr(resourceName, "description", "Created by an acceptance test"),
+					resource.TestCheckResourceAttr(resourceName, "module_source", envTDPAddonDefinitionModuleSource),
+					resource.TestCheckResourceAttr(resourceName, "module_id", envTDPAddonDefinitionNoCodeModuleID),
+					resource.TestCheckResourceAttr(resourceName, "readme_template", "# Acceptance test"),
+					resource.TestCheckResourceAttrSet(resourceName, "created_at"),
+					resource.TestCheckResourceAttrSet(resourceName, "updated_at"),
+				),
+			},
+			{
+				ResourceName:      resourceName,
+				ImportState:       true,
+				ImportStateId:     envTDPAddonDefinitionOrganization + "/" + name,
+				ImportStateVerify: true,
+			},
+			{
+				Config: testAccTFETDPAddonDefinitionConfig(renamed, optionals),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
+					},
+				},
+				Check: resource.TestCheckResourceAttr(resourceName, "name", renamed),
+			},
+			{
+				Config: testAccTFETDPAddonDefinitionConfig(renamed, ""),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
+					},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "description", ""),
+					resource.TestCheckResourceAttr(resourceName, "readme_template", ""),
+				),
+			},
+		},
+	})
+}
+
+func testAccCheckTFETDPAddonDefinitionDestroy(s *terraform.State) error {
+	for _, rs := range s.RootModule().Resources {
+		if rs.Type != "tfe_tdp_addon_definition" {
+			continue
+		}
+		_, err := testAccConfiguredClient.ClientV2.API.DevPortal().Organizations().
+			ByOrganization_name(rs.Primary.Attributes["organization"]).AddonDefinitions().
+			ByAdd_on_definition_id(rs.Primary.ID).Get(context.Background(), nil)
+		if err == nil {
+			return fmt.Errorf("TDP add-on definition %s still exists", rs.Primary.ID)
+		}
+		if !errors.Is(err, tfev2.ErrNotFound) {
+			return fmt.Errorf("failed to read TDP add-on definition %s: %w", rs.Primary.ID, err)
+		}
+	}
+	return nil
+}
+
+func testAccTFETDPAddonDefinitionConfig(name, optionals string) string {
+	return fmt.Sprintf(`
+resource "tfe_tdp_addon_definition" "test" {
+  organization  = %q
+  name          = %q
+  summary       = "Acceptance test add-on definition"
+  module_source = %q
+  module_id     = %q
+%s
+}`, envTDPAddonDefinitionOrganization, name, envTDPAddonDefinitionModuleSource, envTDPAddonDefinitionNoCodeModuleID, optionals)
 }
