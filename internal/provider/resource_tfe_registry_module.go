@@ -747,6 +747,8 @@ func resourceTFERegistryModuleImporter(ctx context.Context, d *schema.ResourceDa
 		// for format: <ORGANIZATION>/<REGISTRY MODULE NAME>/<REGISTRY MODULE PROVIDER>/<REGISTRY MODULE ID>
 		log.Printf("[WARN] The import format <ORGANIZATION>/<REGISTRY MODULE NAME>/<REGISTRY MODULE PROVIDER>/<REGISTRY MODULE ID> is deprecated as of release 0.33.0 and may be removed in a future version. The preferred format is <ORGANIZATION>/<REGISTRY_NAME>/<NAMESPACE>/<REGISTRY MODULE NAME>/<REGISTRY MODULE PROVIDER>/<REGISTRY MODULE ID>.")
 		d.Set("organization", registryModuleInfo[0])
+		d.Set("registry_name", "private")
+		d.Set("namespace", registryModuleInfo[0])
 		d.Set("name", registryModuleInfo[1])
 		d.Set("module_provider", registryModuleInfo[2])
 		d.SetId(registryModuleInfo[3])
