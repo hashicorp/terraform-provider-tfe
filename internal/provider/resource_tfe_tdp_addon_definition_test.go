@@ -21,10 +21,8 @@ import (
 	tfe "github.com/hashicorp/go-tfe"
 	tfev2 "github.com/hashicorp/go-tfe/v2"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
-	"github.com/hashicorp/terraform-plugin-framework/path"
 	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
@@ -36,11 +34,12 @@ import (
 
 // TDP must already be enabled on the organization, and the no-code module must
 // have a published version, so these fixtures can't be created by the test.
+// The module must be terraform-null-waypoint-vault-dweller with the no-code
+// options in testAccTFETDPAddonDefinitionConfig.
 var (
 	envTDPAddonDefinitionOrganization   = os.Getenv("TFE_TDP_ORGANIZATION")
 	envTDPAddonDefinitionNoCodeModuleID = os.Getenv("TFE_TDP_NO_CODE_MODULE_ID")
 	envTDPAddonDefinitionModuleSource   = os.Getenv("TFE_TDP_MODULE_SOURCE")
-	envTDPAddonDefinitionModuleVariable = os.Getenv("TFE_TDP_MODULE_VARIABLE")
 )
 
 func testAccTDPAddonDefinitionPreCheck(t *testing.T) {
@@ -49,7 +48,6 @@ func testAccTDPAddonDefinitionPreCheck(t *testing.T) {
 		"TFE_TDP_ORGANIZATION":      envTDPAddonDefinitionOrganization,
 		"TFE_TDP_NO_CODE_MODULE_ID": envTDPAddonDefinitionNoCodeModuleID,
 		"TFE_TDP_MODULE_SOURCE":     envTDPAddonDefinitionModuleSource,
-		"TFE_TDP_MODULE_VARIABLE":   envTDPAddonDefinitionModuleVariable,
 	} {
 		if value == "" {
 			t.Skipf("Please set %s to run this test", name)
@@ -668,66 +666,6 @@ func TestTDPAddonDefinitionModifyPlan(t *testing.T) {
 	})
 }
 
-func TestTDPAddonDefinitionVariableOptionsClearRequiresReplace(t *testing.T) {
-	ctx := context.Background()
-
-	s := testTDPAddonDefinitionSchema(t, &resourceTFETDPAddonDefinition{})
-	modifiers := s.Attributes["variable_options"].(schema.SetNestedAttribute).PlanModifiers
-	require.Len(t, modifiers, 1)
-
-	null := types.SetNull(tdpAddonDefinitionVariableOptionObjectType)
-	set := func(name string) types.Set {
-		v, diags := types.SetValueFrom(ctx, tdpAddonDefinitionVariableOptionObjectType, []modelTDPAddonDefinitionVariableOption{{
-			VariableName: types.StringValue(name),
-			Options:      types.ListNull(types.StringType),
-			UserEditable: types.BoolValue(false),
-		}})
-		require.False(t, diags.HasError(), diags)
-		return v
-	}
-
-	for _, tc := range []struct {
-		name          string
-		state, plan   types.Set
-		expectReplace bool
-	}{
-		{name: "clearing options replaces", state: set("size"), plan: null, expectReplace: true},
-		{name: "changing options updates in place", state: set("size"), plan: set("region")},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			stateModel := modelTFETDPAddonDefinition{
-				ID:              types.StringValue("aod-123"),
-				Organization:    types.StringValue("my-org"),
-				Name:            types.StringValue("postgres_addon"),
-				Summary:         types.StringValue("Managed Postgres"),
-				Description:     types.StringValue(""),
-				ModuleSource:    types.StringValue("app.terraform.io/my-org/postgres/aws"),
-				ModuleID:        types.StringValue("nocode-abc"),
-				ReadmeTemplate:  types.StringValue(""),
-				VariableOptions: tc.state,
-				CreatedAt:       types.StringValue("2026-12-01T10:00:00Z"),
-				UpdatedAt:       types.StringValue("2026-12-01T10:05:00Z"),
-			}
-			planModel := stateModel
-			planModel.VariableOptions = tc.plan
-
-			req := planmodifier.SetRequest{
-				Path:       path.Root("variable_options"),
-				State:      testTDPAddonDefinitionState(t, s, stateModel),
-				Plan:       testTDPAddonDefinitionPlan(t, s, planModel),
-				Config:     testTDPAddonDefinitionConfig(t, s, planModel),
-				StateValue: tc.state,
-				PlanValue:  tc.plan,
-			}
-			resp := &planmodifier.SetResponse{PlanValue: tc.plan}
-			modifiers[0].PlanModifySet(ctx, req, resp)
-
-			require.False(t, resp.Diagnostics.HasError(), resp.Diagnostics)
-			require.Equal(t, tc.expectReplace, resp.RequiresReplace)
-		})
-	}
-}
-
 func TestAccTFETDPAddonDefinition_basic(t *testing.T) {
 	skipUnlessBeta(t)
 
@@ -737,13 +675,6 @@ func TestAccTFETDPAddonDefinition_basic(t *testing.T) {
 	optionals := `
   description     = "Created by an acceptance test"
   readme_template = "# Acceptance test"`
-	variableOptions := fmt.Sprintf(`
-  variable_options = [
-    {
-      variable_name = %q
-      user_editable = true
-    },
-  ]`, envTDPAddonDefinitionModuleVariable)
 	source := envTDPAddonDefinitionModuleSource
 
 	resource.Test(t, resource.TestCase{
@@ -752,11 +683,11 @@ func TestAccTFETDPAddonDefinition_basic(t *testing.T) {
 		CheckDestroy:             testAccCheckTFETDPAddonDefinitionDestroy,
 		Steps: []resource.TestStep{
 			{
-				Config:      testAccTFETDPAddonDefinitionConfig(name, source+"-mismatch", ""),
+				Config:      testAccTFETDPAddonDefinitionConfig(name, source+"-mismatch", "lucy", ""),
 				ExpectError: regexp.MustCompile("Module references do not match"),
 			},
 			{
-				Config: testAccTFETDPAddonDefinitionConfig(name, source, optionals),
+				Config: testAccTFETDPAddonDefinitionConfig(name, source, "lucy", optionals),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttrSet(resourceName, "id"),
 					resource.TestCheckResourceAttr(resourceName, "organization", envTDPAddonDefinitionOrganization),
@@ -766,6 +697,7 @@ func TestAccTFETDPAddonDefinition_basic(t *testing.T) {
 					resource.TestCheckResourceAttr(resourceName, "module_source", envTDPAddonDefinitionModuleSource),
 					resource.TestCheckResourceAttr(resourceName, "module_id", envTDPAddonDefinitionNoCodeModuleID),
 					resource.TestCheckResourceAttr(resourceName, "readme_template", "# Acceptance test"),
+					resource.TestCheckResourceAttr(resourceName, "variable_options.#", "3"),
 					resource.TestCheckResourceAttrSet(resourceName, "created_at"),
 					resource.TestCheckResourceAttrSet(resourceName, "updated_at"),
 				),
@@ -777,7 +709,7 @@ func TestAccTFETDPAddonDefinition_basic(t *testing.T) {
 				ImportStateVerify: true,
 			},
 			{
-				Config: testAccTFETDPAddonDefinitionConfig(renamed, source, optionals),
+				Config: testAccTFETDPAddonDefinitionConfig(renamed, source, "lucy", optionals),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
@@ -786,7 +718,7 @@ func TestAccTFETDPAddonDefinition_basic(t *testing.T) {
 				Check: resource.TestCheckResourceAttr(resourceName, "name", renamed),
 			},
 			{
-				Config: testAccTFETDPAddonDefinitionConfig(renamed, source, ""),
+				Config: testAccTFETDPAddonDefinitionConfig(renamed, source, "lucy", ""),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
@@ -798,25 +730,18 @@ func TestAccTFETDPAddonDefinition_basic(t *testing.T) {
 				),
 			},
 			{
-				Config: testAccTFETDPAddonDefinitionConfig(renamed, source, variableOptions),
+				Config: testAccTFETDPAddonDefinitionConfig(renamed, source, "courier", ""),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
 					},
 				},
 				Check: resource.TestCheckTypeSetElemNestedAttrs(resourceName, "variable_options.*", map[string]string{
-					"variable_name": envTDPAddonDefinitionModuleVariable,
-					"user_editable": "true",
+					"variable_name": "vault_dweller_name",
+					"options.#":     "1",
+					"options.0":     "courier",
+					"user_editable": "false",
 				}),
-			},
-			{
-				Config: testAccTFETDPAddonDefinitionConfig(renamed, source, ""),
-				ConfigPlanChecks: resource.ConfigPlanChecks{
-					PreApply: []plancheck.PlanCheck{
-						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionReplace),
-					},
-				},
-				Check: resource.TestCheckNoResourceAttr(resourceName, "variable_options.#"),
 			},
 		},
 	})
@@ -840,7 +765,7 @@ func testAccCheckTFETDPAddonDefinitionDestroy(s *terraform.State) error {
 	return nil
 }
 
-func testAccTFETDPAddonDefinitionConfig(name, moduleSource, optionals string) string {
+func testAccTFETDPAddonDefinitionConfig(name, moduleSource, dwellerName, optionals string) string {
 	return fmt.Sprintf(`
 resource "tfe_tdp_addon_definition" "test" {
   organization  = %q
@@ -849,5 +774,21 @@ resource "tfe_tdp_addon_definition" "test" {
   module_source = %q
   module_id     = %q
 %s
-}`, envTDPAddonDefinitionOrganization, name, moduleSource, envTDPAddonDefinitionNoCodeModuleID, optionals)
+
+  variable_options = [
+    {
+      variable_name = "vault_dweller_name"
+      options       = [%q]
+    },
+    {
+      variable_name = "faction"
+      options       = ["ncr", "brotherhood-of-steel", "caesars-legion", "raiders", "institute"]
+      user_editable = true
+    },
+    {
+      variable_name = "vault_dweller_shelter"
+      user_editable = true
+    },
+  ]
+}`, envTDPAddonDefinitionOrganization, name, moduleSource, envTDPAddonDefinitionNoCodeModuleID, optionals, dwellerName)
 }

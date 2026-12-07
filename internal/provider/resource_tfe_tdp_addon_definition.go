@@ -24,7 +24,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -126,7 +125,7 @@ func (r *resourceTFETDPAddonDefinition) Schema(ctx context.Context, req resource
 			"summary": schema.StringAttribute{
 				Required:    true,
 				Description: "Short summary displayed in the developer portal.",
-				Validators:  []validator.String{stringvalidator.LengthAtMost(64)},
+				Validators:  []validator.String{stringvalidator.LengthBetween(1, 64)},
 			},
 			"description": schema.StringAttribute{
 				Optional:    true,
@@ -163,18 +162,8 @@ func (r *resourceTFETDPAddonDefinition) Schema(ctx context.Context, req resource
 			},
 			"variable_options": schema.SetNestedAttribute{
 				Optional:    true,
-				Description: "Module input variables and their allowed values. Removing all variable options replaces the add-on definition.",
+				Description: "Module input variables and their allowed values. Must list every input variable of the module.",
 				Validators:  []validator.Set{setvalidator.SizeAtLeast(1)},
-				PlanModifiers: []planmodifier.Set{
-					// The add-on definition update API cannot clear variable options.
-					setplanmodifier.RequiresReplaceIf(
-						func(ctx context.Context, req planmodifier.SetRequest, resp *setplanmodifier.RequiresReplaceIfFuncResponse) {
-							resp.RequiresReplace = !req.StateValue.IsNull() && req.PlanValue.IsNull()
-						},
-						"Removing all variable options replaces the add-on definition.",
-						"Removing all variable options replaces the add-on definition.",
-					),
-				},
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
 						"variable_name": schema.StringAttribute{
