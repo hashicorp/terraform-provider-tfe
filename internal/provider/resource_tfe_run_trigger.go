@@ -140,13 +140,13 @@ func (r *resourceTFERunTrigger) Create(ctx context.Context, req resource.CreateR
 	tflog.Debug(ctx, "Creating run trigger")
 	var result models.RunTriggersEnvelopeable
 	err := retry.RetryContext(ctx, 1*time.Minute, func() *retry.RetryError {
-		r, postErr := r.config.ClientV2.API.Workspaces().ByWorkspace_id(workspaceID).RunTriggers().Post(ctx, envelope, nil)
+		rt, postErr := r.config.ClientV2.API.Workspaces().ByWorkspace_id(workspaceID).RunTriggers().Post(ctx, envelope, nil)
 		if postErr == nil {
-			if r == nil || r.GetData() == nil || r.GetData().GetId() == nil {
+			if rt == nil || rt.GetData() == nil || rt.GetData().GetId() == nil {
 				return retry.NonRetryableError(errors.New("no run trigger data was returned by the API"))
 			}
 
-			result = r
+			result = rt
 			return nil
 		}
 
