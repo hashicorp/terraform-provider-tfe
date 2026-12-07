@@ -65,7 +65,7 @@ resource "tfe_tdp_addon_definition" "example" {
 - `description` (String) Description of the add-on definition. Defaults to an empty string.
 - `organization` (String) Organization that owns the add-on definition. Defaults to the provider organization. Changing it replaces the add-on definition.
 - `readme_template` (String) README template used for add-ons. Defaults to an empty string.
-- `variable_options` (Attributes Set) Module input variables and their allowed values. (see [below for nested schema](#nestedatt--variable_options))
+- `variable_options` (Attributes Set) Module input variables and their allowed values. Removing all variable options replaces the add-on definition. (see [below for nested schema](#nestedatt--variable_options))
 
 ### Read-Only
 

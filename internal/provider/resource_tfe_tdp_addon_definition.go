@@ -24,10 +24,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
-	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
@@ -163,8 +163,18 @@ func (r *resourceTFETDPAddonDefinition) Schema(ctx context.Context, req resource
 			},
 			"variable_options": schema.SetNestedAttribute{
 				Optional:    true,
-				Description: "Module input variables and their allowed values.",
+				Description: "Module input variables and their allowed values. Removing all variable options replaces the add-on definition.",
 				Validators:  []validator.Set{setvalidator.SizeAtLeast(1)},
+				PlanModifiers: []planmodifier.Set{
+					// The add-on definition update API cannot clear variable options.
+					setplanmodifier.RequiresReplaceIf(
+						func(ctx context.Context, req planmodifier.SetRequest, resp *setplanmodifier.RequiresReplaceIfFuncResponse) {
+							resp.RequiresReplace = !req.StateValue.IsNull() && req.PlanValue.IsNull()
+						},
+						"Removing all variable options replaces the add-on definition.",
+						"Removing all variable options replaces the add-on definition.",
+					),
+				},
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
 						"variable_name": schema.StringAttribute{
@@ -215,6 +225,14 @@ func (r *resourceTFETDPAddonDefinition) ModifyPlan(ctx context.Context, req reso
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	if resp.Diagnostics.HasError() || plan.ModuleID.IsUnknown() || plan.ModuleSource.IsUnknown() {
 		return
+	}
+
+	if !req.State.Raw.IsNull() {
+		var state modelTFETDPAddonDefinition
+		resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+		if resp.Diagnostics.HasError() || (plan.ModuleID.Equal(state.ModuleID) && plan.ModuleSource.Equal(state.ModuleSource)) {
+			return
+		}
 	}
 
 	module, err := r.config.Client.RegistryNoCodeModules.Read(ctx, plan.ModuleID.ValueString(), nil)
@@ -315,7 +333,13 @@ func (r *resourceTFETDPAddonDefinition) Create(ctx context.Context, req resource
 		return
 	}
 
-	r.saveWrittenAddonDefinition(ctx, org, result, &resp.State, &resp.Diagnostics)
+	model, diags := modelFromTDPAddonDefinition(ctx, org, result)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	resp.Diagnostics.Append(resp.State.Set(ctx, &model)...)
 }
 
 func (r *resourceTFETDPAddonDefinition) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -383,7 +407,13 @@ func (r *resourceTFETDPAddonDefinition) Update(ctx context.Context, req resource
 		return
 	}
 
-	r.saveWrittenAddonDefinition(ctx, org, result, &resp.State, &resp.Diagnostics)
+	model, diags := modelFromTDPAddonDefinition(ctx, org, result)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	resp.Diagnostics.Append(resp.State.Set(ctx, &model)...)
 }
 
 func (r *resourceTFETDPAddonDefinition) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
@@ -425,45 +455,6 @@ func (r *resourceTFETDPAddonDefinition) confirmNotFound(
 	return true
 }
 
-func (r *resourceTFETDPAddonDefinition) saveWrittenAddonDefinition(
-	ctx context.Context,
-	org string,
-	result models.TdpAddonDefinitionEnvelopeable,
-	state *tfsdk.State,
-	diags *diag.Diagnostics,
-) {
-	var id string
-	var attrs models.TdpAddonDefinitions_attributesable
-	if result != nil && result.GetData() != nil {
-		id = valueOrZero(result.GetData().GetId())
-		attrs = result.GetData().GetAttributes()
-	}
-	if id == "" {
-		diags.AddError("Incomplete TDP add-on definition response", "The API response did not include an add-on definition ID.")
-		return
-	}
-
-	if attrs == nil || attrs.GetName() == nil || attrs.GetSummary() == nil || attrs.GetModuleSource() == nil || attrs.GetModuleId() == nil {
-		fetched, err := r.addonDefinitions(org).ByAdd_on_definition_id(id).Get(ctx, nil)
-		if err != nil {
-			diags.AddError(
-				"Error reading TDP add-on definition after write",
-				fmt.Sprintf("Could not read TDP add-on definition %q in organization %q: %s", id, org, err),
-			)
-			return
-		}
-		result = fetched
-	}
-
-	model, convertDiags := modelFromTDPAddonDefinition(ctx, org, result)
-	diags.Append(convertDiags...)
-	if diags.HasError() {
-		return
-	}
-
-	diags.Append(state.Set(ctx, &model)...)
-}
-
 // Atlas treats add-on definition PATCHes as full updates and drops nulls, so every field is always sent.
 func newTDPAddonDefinitionEnvelope(ctx context.Context, plan modelTFETDPAddonDefinition) (models.TdpAddonDefinitionEnvelopeable, diag.Diagnostics) {
 	var diags diag.Diagnostics
@@ -473,8 +464,8 @@ func newTDPAddonDefinitionEnvelope(ctx context.Context, plan modelTFETDPAddonDef
 	attrs.SetSummary(plan.Summary.ValueStringPointer())
 	attrs.SetModuleSource(plan.ModuleSource.ValueStringPointer())
 	attrs.SetModuleId(plan.ModuleID.ValueStringPointer())
-	attrs.SetDescription(ptr(plan.Description.ValueString()))
-	attrs.SetReadmeTemplate(ptr(plan.ReadmeTemplate.ValueString()))
+	attrs.SetDescription(plan.Description.ValueStringPointer())
+	attrs.SetReadmeTemplate(plan.ReadmeTemplate.ValueStringPointer())
 
 	if !plan.VariableOptions.IsNull() && !plan.VariableOptions.IsUnknown() {
 		varOpts, optDiags := tdpAddonDefinitionVariableOptionsToAPI(ctx, plan.VariableOptions)
