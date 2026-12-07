@@ -304,7 +304,7 @@ manually.
 | `customdiff.ForceNewIf` | `RequiresReplaceIf`, or `resp.RequiresReplace` in `ModifyPlan` |
 | `SetNewComputed` | Set the attribute to unknown in `resp.Plan` |
 | Custom `Importer` | `ImportState`; accept every ID format the SDKv2 version accepted |
-| Create ends by calling Read | extract a helper that fetches by ID and returns the model |
+| d.SetId followed by more API calls, Update, or Read | Follow the SDKv2 Create step for step. Where it called d.SetId, save state: the plan, the ID, and anything it set from the create response. Then make the same calls in the same order. Saving first keeps the resource in state (tainted) if a later step fails, as with SDKv2 |
 | Retry loop using SDK package | SDK retry package is independent of migration, continued use is accepted |
 
 ### Null and zero values
