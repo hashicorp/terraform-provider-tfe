@@ -125,7 +125,7 @@ func (r *resourceTFETDPTemplate) Schema(ctx context.Context, req resource.Schema
 			"summary": schema.StringAttribute{
 				Required:    true,
 				Description: "Short summary displayed in the developer portal.",
-				Validators:  []validator.String{stringvalidator.LengthAtMost(64)},
+				Validators:  []validator.String{stringvalidator.LengthBetween(1, 64)},
 			},
 			"description": schema.StringAttribute{
 				Optional:    true,
@@ -165,7 +165,7 @@ func (r *resourceTFETDPTemplate) Schema(ctx context.Context, req resource.Schema
 			},
 			"variable_options": schema.SetNestedAttribute{
 				Optional:    true,
-				Description: "Module input variables and their allowed values.",
+				Description: "Module input variables and their allowed values. Must list every input variable of the module.",
 				Validators:  []validator.Set{setvalidator.SizeAtLeast(1)},
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{

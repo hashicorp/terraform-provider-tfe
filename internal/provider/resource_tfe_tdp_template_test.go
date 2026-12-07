@@ -34,11 +34,12 @@ import (
 
 // TDP must already be enabled on the organization, and the no-code module must
 // have a published version, so these fixtures can't be created by the test.
+// The module must be terraform-null-waypoint-vault-dweller with the no-code
+// options in testAccTFETDPTemplateConfig.
 var (
 	envTDPOrganization   = os.Getenv("TFE_TDP_ORGANIZATION")
 	envTDPNoCodeModuleID = os.Getenv("TFE_TDP_NO_CODE_MODULE_ID")
 	envTDPModuleSource   = os.Getenv("TFE_TDP_MODULE_SOURCE")
-	envTDPModuleVariable = os.Getenv("TFE_TDP_MODULE_VARIABLE")
 )
 
 func testAccTDPPreCheck(t *testing.T) {
@@ -47,7 +48,6 @@ func testAccTDPPreCheck(t *testing.T) {
 		"TFE_TDP_ORGANIZATION":      envTDPOrganization,
 		"TFE_TDP_NO_CODE_MODULE_ID": envTDPNoCodeModuleID,
 		"TFE_TDP_MODULE_SOURCE":     envTDPModuleSource,
-		"TFE_TDP_MODULE_VARIABLE":   envTDPModuleVariable,
 	} {
 		if value == "" {
 			t.Skipf("Please set %s to run this test", name)
@@ -676,13 +676,6 @@ func TestAccTFETDPTemplate_basic(t *testing.T) {
 	optionals := `
   description     = "Created by an acceptance test"
   readme_template = "# Acceptance test"`
-	variableOptions := fmt.Sprintf(`
-  variable_options = [
-    {
-      variable_name = %q
-      user_editable = true
-    },
-  ]`, envTDPModuleVariable)
 	source := envTDPModuleSource
 
 	resource.Test(t, resource.TestCase{
@@ -691,11 +684,11 @@ func TestAccTFETDPTemplate_basic(t *testing.T) {
 		CheckDestroy:             testAccCheckTFETDPTemplateDestroy,
 		Steps: []resource.TestStep{
 			{
-				Config:      testAccTFETDPTemplateConfig(name, source+"-mismatch", ""),
+				Config:      testAccTFETDPTemplateConfig(name, source+"-mismatch", "lucy", ""),
 				ExpectError: regexp.MustCompile("Module references do not match"),
 			},
 			{
-				Config: testAccTFETDPTemplateConfig(name, source, optionals),
+				Config: testAccTFETDPTemplateConfig(name, source, "lucy", optionals),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttrSet(resourceName, "id"),
 					resource.TestCheckResourceAttr(resourceName, "organization", envTDPOrganization),
@@ -705,6 +698,7 @@ func TestAccTFETDPTemplate_basic(t *testing.T) {
 					resource.TestCheckResourceAttr(resourceName, "module_source", envTDPModuleSource),
 					resource.TestCheckResourceAttr(resourceName, "module_id", envTDPNoCodeModuleID),
 					resource.TestCheckResourceAttr(resourceName, "readme_template", "# Acceptance test"),
+					resource.TestCheckResourceAttr(resourceName, "variable_options.#", "3"),
 					resource.TestCheckResourceAttrSet(resourceName, "created_at"),
 					resource.TestCheckResourceAttrSet(resourceName, "updated_at"),
 				),
@@ -716,7 +710,7 @@ func TestAccTFETDPTemplate_basic(t *testing.T) {
 				ImportStateVerify: true,
 			},
 			{
-				Config: testAccTFETDPTemplateConfig(renamed, source, optionals),
+				Config: testAccTFETDPTemplateConfig(renamed, source, "lucy", optionals),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
@@ -725,7 +719,7 @@ func TestAccTFETDPTemplate_basic(t *testing.T) {
 				Check: resource.TestCheckResourceAttr(resourceName, "name", renamed),
 			},
 			{
-				Config: testAccTFETDPTemplateConfig(renamed, source, ""),
+				Config: testAccTFETDPTemplateConfig(renamed, source, "lucy", ""),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
@@ -737,25 +731,18 @@ func TestAccTFETDPTemplate_basic(t *testing.T) {
 				),
 			},
 			{
-				Config: testAccTFETDPTemplateConfig(renamed, source, variableOptions),
+				Config: testAccTFETDPTemplateConfig(renamed, source, "courier", ""),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
 					},
 				},
 				Check: resource.TestCheckTypeSetElemNestedAttrs(resourceName, "variable_options.*", map[string]string{
-					"variable_name": envTDPModuleVariable,
-					"user_editable": "true",
+					"variable_name": "vault_dweller_name",
+					"options.#":     "1",
+					"options.0":     "courier",
+					"user_editable": "false",
 				}),
-			},
-			{
-				Config: testAccTFETDPTemplateConfig(renamed, source, ""),
-				ConfigPlanChecks: resource.ConfigPlanChecks{
-					PreApply: []plancheck.PlanCheck{
-						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
-					},
-				},
-				Check: resource.TestCheckNoResourceAttr(resourceName, "variable_options.#"),
 			},
 		},
 	})
@@ -779,7 +766,7 @@ func testAccCheckTFETDPTemplateDestroy(s *terraform.State) error {
 	return nil
 }
 
-func testAccTFETDPTemplateConfig(name, moduleSource, optionals string) string {
+func testAccTFETDPTemplateConfig(name, moduleSource, dwellerName, optionals string) string {
 	return fmt.Sprintf(`
 resource "tfe_tdp_template" "test" {
   organization  = %q
@@ -788,5 +775,21 @@ resource "tfe_tdp_template" "test" {
   module_source = %q
   module_id     = %q
 %s
-}`, envTDPOrganization, name, moduleSource, envTDPNoCodeModuleID, optionals)
+
+  variable_options = [
+    {
+      variable_name = "vault_dweller_name"
+      options       = [%q]
+    },
+    {
+      variable_name = "faction"
+      options       = ["ncr", "brotherhood-of-steel", "caesars-legion", "raiders", "institute"]
+      user_editable = true
+    },
+    {
+      variable_name = "vault_dweller_shelter"
+      user_editable = true
+    },
+  ]
+}`, envTDPOrganization, name, moduleSource, envTDPNoCodeModuleID, optionals, dwellerName)
 }
