@@ -123,7 +123,7 @@ func TestAccTFERunTrigger_missingWorkspace(t *testing.T) {
 		Steps: []resource.TestStep{
 			{
 				Config:      testAccTFERunTrigger_missingWorkspace(rInt),
-				ExpectError: regexp.MustCompile("Unable to create run trigger.*"),
+				ExpectError: regexp.MustCompile("(?s)Error creating run trigger on workspace does-not-exist.*404: not found"),
 			},
 		},
 	})
@@ -139,7 +139,7 @@ func TestAccTFERunTrigger_missingSourceable(t *testing.T) {
 		Steps: []resource.TestStep{
 			{
 				Config:      testAccTFERunTrigger_missingSourceable(rInt),
-				ExpectError: regexp.MustCompile("Unable to create run trigger.*"),
+				ExpectError: regexp.MustCompile("(?s)Error creating run trigger.*Sourceable not found"),
 			},
 		},
 	})
@@ -423,6 +423,8 @@ resource "tfe_run_trigger" "foobar" {
 }
 
 resource "tfe_run_trigger" "foobar-two" {
+  depends_on = [tfe_run_trigger.foobar]
+  
   workspace_id  = tfe_workspace.workspace.id
   sourceable_id = tfe_workspace.sourceable.id
 }`, rInt)
