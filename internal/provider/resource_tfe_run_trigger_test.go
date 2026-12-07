@@ -34,7 +34,7 @@ func TestAccTFERunTrigger_basic(t *testing.T) {
 				),
 			},
 			{
-				PreConfig: func() { testAccTFERunTriggerDelete(t, &runTrigger) },
+				PreConfig: func() { testAccTFERunTriggerDelete(t, runTrigger) },
 				Config:    testAccTFERunTrigger_basic(rInt),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckTFERunTriggerExists("tfe_run_trigger.foobar", &runTrigger),
@@ -277,8 +277,8 @@ func testAccCheckTFERunTriggerAttributes(runTrigger *models.RunTriggersable, org
 	}
 }
 
-func testAccTFERunTriggerDelete(t *testing.T, rt *models.RunTriggersable) {
-	id := valueOrZero((*rt).GetId())
+func testAccTFERunTriggerDelete(t *testing.T, rt models.RunTriggersable) {
+	id := valueOrZero(rt.GetId())
 	if err := testAccConfiguredClient.ClientV2.API.RunTriggers().ById(id).Delete(ctx, nil); err != nil {
 		t.Fatalf("deleting run trigger %s failed: %v", id, err)
 	}
@@ -424,7 +424,7 @@ resource "tfe_run_trigger" "foobar" {
 
 resource "tfe_run_trigger" "foobar-two" {
   depends_on = [tfe_run_trigger.foobar]
-  
+
   workspace_id  = tfe_workspace.workspace.id
   sourceable_id = tfe_workspace.sourceable.id
 }`, rInt)
