@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -37,6 +38,7 @@ var (
 	envTDPOrganization   = os.Getenv("TFE_TDP_ORGANIZATION")
 	envTDPNoCodeModuleID = os.Getenv("TFE_TDP_NO_CODE_MODULE_ID")
 	envTDPModuleSource   = os.Getenv("TFE_TDP_MODULE_SOURCE")
+	envTDPModuleVariable = os.Getenv("TFE_TDP_MODULE_VARIABLE")
 )
 
 func testAccTDPPreCheck(t *testing.T) {
@@ -45,6 +47,7 @@ func testAccTDPPreCheck(t *testing.T) {
 		"TFE_TDP_ORGANIZATION":      envTDPOrganization,
 		"TFE_TDP_NO_CODE_MODULE_ID": envTDPNoCodeModuleID,
 		"TFE_TDP_MODULE_SOURCE":     envTDPModuleSource,
+		"TFE_TDP_MODULE_VARIABLE":   envTDPModuleVariable,
 	} {
 		if value == "" {
 			t.Skipf("Please set %s to run this test", name)
@@ -120,52 +123,41 @@ func testTDPGoTFEClient(t *testing.T, handler http.Handler) *tfe.Client {
 	return client
 }
 
-func TestTDPTemplateCreateAndIncompleteReRead(t *testing.T) {
+func TestTDPTemplateCreate(t *testing.T) {
 	ctx := context.Background()
 
 	var postBody map[string]any
-	getCount := 0
 	clientV2 := testTfeClientV2(t, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		switch {
-		case req.Method == http.MethodPost && req.URL.Path == "/api/v2/dev-portal/organizations/default-org/templates":
-			raw, err := io.ReadAll(req.Body)
-			require.NoError(t, err)
-			require.NoError(t, json.Unmarshal(raw, &postBody))
-			// Return an incomplete response (missing attributes) to verify re-read.
-			writeTDPTemplateJSONAPI(t, w, http.StatusCreated, map[string]any{
-				"data": map[string]any{
-					"id":   "tpl-123",
-					"type": "tdp-templates",
-				},
-			})
-		case req.Method == http.MethodGet && req.URL.Path == "/api/v2/dev-portal/organizations/default-org/templates/tpl-123":
-			getCount++
-			writeTDPTemplateJSONAPI(t, w, http.StatusOK, map[string]any{
-				"data": map[string]any{
-					"id":   "tpl-123",
-					"type": "tdp-templates",
-					"attributes": map[string]any{
-						"name":            "Web Service",
-						"summary":         "Standard web service",
-						"description":     "Provisions a web service",
-						"module-source":   "app.terraform.io/default-org/web-service/aws",
-						"module-id":       "nocode-abc",
-						"readme-template": "# Web Service",
-						"created-at":      "2026-12-01T10:00:00Z",
-						"updated-at":      "2026-12-01T10:05:00Z",
-						"variable-options": []map[string]any{
-							{
-								"variable-name": "size",
-								"options":       []string{"small", "large"},
-								"user-editable": true,
-							},
+		require.Equal(t, http.MethodPost, req.Method)
+		require.Equal(t, "/api/v2/dev-portal/organizations/default-org/templates", req.URL.Path)
+
+		raw, err := io.ReadAll(req.Body)
+		require.NoError(t, err)
+		require.NoError(t, json.Unmarshal(raw, &postBody))
+
+		writeTDPTemplateJSONAPI(t, w, http.StatusCreated, map[string]any{
+			"data": map[string]any{
+				"id":   "tpl-123",
+				"type": "tdp-templates",
+				"attributes": map[string]any{
+					"name":            "web_service",
+					"summary":         "Standard web service",
+					"description":     "Provisions a web service",
+					"module-source":   "app.terraform.io/default-org/web-service/aws",
+					"module-id":       "nocode-abc",
+					"readme-template": "# Web Service",
+					"created-at":      "2026-12-01T10:00:00Z",
+					"updated-at":      "2026-12-01T10:05:00Z",
+					"variable-options": []map[string]any{
+						{
+							"variable-name": "size",
+							"options":       []string{"small", "large"},
+							"user-editable": true,
 						},
 					},
 				},
-			})
-		default:
-			t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
-		}
+			},
+		})
 	}))
 
 	r := &resourceTFETDPTemplate{
@@ -188,7 +180,7 @@ func TestTDPTemplateCreateAndIncompleteReRead(t *testing.T) {
 	planModel := modelTFETDPTemplate{
 		ID:              types.StringUnknown(),
 		Organization:    types.StringNull(),
-		Name:            types.StringValue("Web Service"),
+		Name:            types.StringValue("web_service"),
 		Summary:         types.StringValue("Standard web service"),
 		Description:     types.StringValue("Provisions a web service"),
 		ModuleSource:    types.StringValue("app.terraform.io/default-org/web-service/aws"),
@@ -211,12 +203,11 @@ func TestTDPTemplateCreateAndIncompleteReRead(t *testing.T) {
 	}, &resp)
 
 	require.False(t, resp.Diagnostics.HasError(), resp.Diagnostics)
-	require.Equal(t, 1, getCount, "expected follow-up GET when POST response is incomplete")
 
 	data := postBody["data"].(map[string]any)
 	require.Equal(t, "tdp-templates", data["type"])
 	attrs := data["attributes"].(map[string]any)
-	require.Equal(t, "Web Service", attrs["name"])
+	require.Equal(t, "web_service", attrs["name"])
 	require.Equal(t, "Standard web service", attrs["summary"])
 	require.Equal(t, "nocode-abc", attrs["module-id"])
 
@@ -246,7 +237,7 @@ func TestTDPTemplateUpdateSendsOnlyChangedFieldsAndOmitsModuleSource(t *testing.
 				"id":   "tpl-123",
 				"type": "tdp-templates",
 				"attributes": map[string]any{
-					"name":             "Web Service v2",
+					"name":             "web_service_v2",
 					"summary":          "Standard web service",
 					"description":      "",
 					"module-source":    "app.terraform.io/my-org/web-service/aws",
@@ -268,7 +259,7 @@ func TestTDPTemplateUpdateSendsOnlyChangedFieldsAndOmitsModuleSource(t *testing.
 	priorModel := modelTFETDPTemplate{
 		ID:              types.StringValue("tpl-123"),
 		Organization:    types.StringValue("my-org"),
-		Name:            types.StringValue("Web Service"),
+		Name:            types.StringValue("web_service"),
 		Summary:         types.StringValue("Standard web service"),
 		Description:     types.StringValue("Old description"),
 		ModuleSource:    types.StringValue("app.terraform.io/my-org/web-service/aws"),
@@ -282,7 +273,7 @@ func TestTDPTemplateUpdateSendsOnlyChangedFieldsAndOmitsModuleSource(t *testing.
 	planModel := modelTFETDPTemplate{
 		ID:              types.StringValue("tpl-123"),
 		Organization:    types.StringValue("my-org"),
-		Name:            types.StringValue("Web Service v2"),
+		Name:            types.StringValue("web_service_v2"),
 		Summary:         types.StringValue("Standard web service"),
 		Description:     types.StringValue(""),
 		ModuleSource:    types.StringValue("app.terraform.io/my-org/web-service/aws"),
@@ -306,7 +297,7 @@ func TestTDPTemplateUpdateSendsOnlyChangedFieldsAndOmitsModuleSource(t *testing.
 	attrs := patchBody["data"].(map[string]any)["attributes"].(map[string]any)
 
 	// Changed attributes must be present (with empty string for cleared description).
-	require.Equal(t, "Web Service v2", attrs["name"])
+	require.Equal(t, "web_service_v2", attrs["name"])
 	desc, hasDesc := attrs["description"]
 	require.True(t, hasDesc, "cleared description should be sent as empty string")
 	require.Equal(t, "", desc)
@@ -325,7 +316,7 @@ func TestTDPTemplateUpdateSendsOnlyChangedFieldsAndOmitsModuleSource(t *testing.
 
 	var got modelTFETDPTemplate
 	require.False(t, resp.State.Get(ctx, &got).HasError())
-	require.Equal(t, "Web Service v2", got.Name.ValueString())
+	require.Equal(t, "web_service_v2", got.Name.ValueString())
 	require.Equal(t, types.StringValue(""), got.Description)
 	require.Equal(t, "# Existing", got.ReadmeTemplate.ValueString())
 	require.Equal(t, "2026-12-01T11:00:00Z", got.UpdatedAt.ValueString())
@@ -382,7 +373,7 @@ func TestTDPTemplateReadAndDelete404Handling(t *testing.T) {
 			initialModel := modelTFETDPTemplate{
 				ID:              types.StringValue("tpl-123"),
 				Organization:    types.StringValue("my-org"),
-				Name:            types.StringValue("Web Service"),
+				Name:            types.StringValue("web_service"),
 				Summary:         types.StringValue("Standard web service"),
 				Description:     types.StringNull(),
 				ModuleSource:    types.StringValue("app.terraform.io/my-org/web-service/aws"),
@@ -420,13 +411,13 @@ func TestTDPTemplateImportState(t *testing.T) {
 
 	clientV2 := testTfeClientV2(t, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		require.Equal(t, http.MethodGet, req.Method)
-		require.Equal(t, "/api/v2/dev-portal/organizations/my-org/templates/Web%20Service", req.URL.EscapedPath())
+		require.Equal(t, "/api/v2/dev-portal/organizations/my-org/templates/web_service-1", req.URL.EscapedPath())
 		writeTDPTemplateJSONAPI(t, w, http.StatusOK, map[string]any{
 			"data": map[string]any{
 				"id":   "tpl-uuid-123",
 				"type": "tdp-templates",
 				"attributes": map[string]any{
-					"name":          "Web Service",
+					"name":          "web_service-1",
 					"summary":       "Standard web service",
 					"module-source": "app.terraform.io/my-org/web/aws",
 					"module-id":     "nocode-123",
@@ -449,13 +440,13 @@ func TestTDPTemplateImportState(t *testing.T) {
 				Raw:    tftypes.NewValue(s.Type().TerraformType(ctx), nil),
 			},
 		}
-		r.ImportState(ctx, fwresource.ImportStateRequest{ID: "my-org/Web Service"}, &importResp)
+		r.ImportState(ctx, fwresource.ImportStateRequest{ID: "my-org/web_service-1"}, &importResp)
 		require.False(t, importResp.Diagnostics.HasError(), importResp.Diagnostics)
 
 		var imported modelTFETDPTemplate
 		require.False(t, importResp.State.Get(ctx, &imported).HasError())
 		require.Equal(t, "my-org", imported.Organization.ValueString())
-		require.Equal(t, "Web Service", imported.Name.ValueString())
+		require.Equal(t, "web_service-1", imported.Name.ValueString())
 		require.True(t, imported.ID.IsNull())
 
 		readResp := fwresource.ReadResponse{State: importResp.State}
@@ -466,13 +457,14 @@ func TestTDPTemplateImportState(t *testing.T) {
 		require.False(t, readResp.State.Get(ctx, &refreshed).HasError())
 		require.Equal(t, "tpl-uuid-123", refreshed.ID.ValueString())
 		require.Equal(t, "my-org", refreshed.Organization.ValueString())
-		require.Equal(t, "Web Service", refreshed.Name.ValueString())
+		require.Equal(t, "web_service-1", refreshed.Name.ValueString())
 	})
 
 	invalidIDs := []string{
 		"my-org",
 		"my-org/",
 		"my-org/a/b",
+		"my-org/invalid name",
 		"my-org/" + strings.Repeat("a", 65),
 	}
 	for _, id := range invalidIDs {
@@ -497,7 +489,7 @@ func TestTDPTemplateModifyPlan(t *testing.T) {
 		return modelTFETDPTemplate{
 			ID:              types.StringValue("tpl-123"),
 			Organization:    types.StringNull(),
-			Name:            types.StringValue("Web Service"),
+			Name:            types.StringValue("web_service"),
 			Summary:         types.StringValue("Standard web service"),
 			Description:     types.StringValue(""),
 			ModuleSource:    types.StringValue("app.terraform.io/my-org/web/aws"),
@@ -532,6 +524,44 @@ func TestTDPTemplateModifyPlan(t *testing.T) {
 		require.False(t, called)
 	})
 
+	t.Run("update only looks up the module when module fields change", func(t *testing.T) {
+		for _, tc := range []struct {
+			name         string
+			modify       func(*modelTFETDPTemplate)
+			expectLookup bool
+		}{
+			{name: "summary change", modify: func(m *modelTFETDPTemplate) { m.Summary = types.StringValue("New summary") }},
+			{name: "module_id change", modify: func(m *modelTFETDPTemplate) { m.ModuleID = types.StringValue("nocode-456") }, expectLookup: true},
+			{name: "module_source change", modify: func(m *modelTFETDPTemplate) {
+				m.ModuleSource = types.StringValue("app.terraform.io/my-org/other/aws")
+			}, expectLookup: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				called := false
+				client := testTDPGoTFEClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					called = true
+					w.WriteHeader(http.StatusInternalServerError)
+				}))
+				r := &resourceTFETDPTemplate{config: ConfiguredClient{Client: client, Hostname: "app.terraform.io", Organization: "my-org"}}
+				s := testTDPTemplateSchema(t, r)
+
+				prior := baseModel()
+				prior.Organization = types.StringValue("my-org")
+				m := prior
+				tc.modify(&m)
+				plan := testTDPTemplatePlan(t, s, m)
+				resp := fwresource.ModifyPlanResponse{Plan: plan}
+				r.ModifyPlan(ctx, fwresource.ModifyPlanRequest{
+					Config: testTDPTemplateConfig(t, s, m),
+					Plan:   plan,
+					State:  testTDPTemplateState(t, s, prior),
+				}, &resp)
+
+				require.Equal(t, tc.expectLookup, called)
+			})
+		}
+	})
+
 	t.Run("missing no-code module reports error on module_id", func(t *testing.T) {
 		client := testTDPGoTFEClient(t, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			require.Equal(t, "/api/v2/no-code-modules/nocode-missing", req.URL.Path)
@@ -560,7 +590,7 @@ func TestTDPTemplateModifyPlan(t *testing.T) {
 		}, &resp)
 
 		require.True(t, resp.Diagnostics.HasError())
-		require.Contains(t, resp.Diagnostics[0].Detail(), "Web Service")
+		require.Contains(t, resp.Diagnostics[0].Detail(), "web_service")
 		require.Contains(t, resp.Diagnostics[0].Detail(), "nocode-missing")
 	})
 
@@ -646,6 +676,14 @@ func TestAccTFETDPTemplate_basic(t *testing.T) {
 	optionals := `
   description     = "Created by an acceptance test"
   readme_template = "# Acceptance test"`
+	variableOptions := fmt.Sprintf(`
+  variable_options = [
+    {
+      variable_name = %q
+      user_editable = true
+    },
+  ]`, envTDPModuleVariable)
+	source := envTDPModuleSource
 
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { testAccTDPPreCheck(t) },
@@ -653,7 +691,11 @@ func TestAccTFETDPTemplate_basic(t *testing.T) {
 		CheckDestroy:             testAccCheckTFETDPTemplateDestroy,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccTFETDPTemplateConfig(name, optionals),
+				Config:      testAccTFETDPTemplateConfig(name, source+"-mismatch", ""),
+				ExpectError: regexp.MustCompile("Module references do not match"),
+			},
+			{
+				Config: testAccTFETDPTemplateConfig(name, source, optionals),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttrSet(resourceName, "id"),
 					resource.TestCheckResourceAttr(resourceName, "organization", envTDPOrganization),
@@ -674,7 +716,7 @@ func TestAccTFETDPTemplate_basic(t *testing.T) {
 				ImportStateVerify: true,
 			},
 			{
-				Config: testAccTFETDPTemplateConfig(renamed, optionals),
+				Config: testAccTFETDPTemplateConfig(renamed, source, optionals),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
@@ -683,7 +725,7 @@ func TestAccTFETDPTemplate_basic(t *testing.T) {
 				Check: resource.TestCheckResourceAttr(resourceName, "name", renamed),
 			},
 			{
-				Config: testAccTFETDPTemplateConfig(renamed, ""),
+				Config: testAccTFETDPTemplateConfig(renamed, source, ""),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
@@ -693,6 +735,27 @@ func TestAccTFETDPTemplate_basic(t *testing.T) {
 					resource.TestCheckResourceAttr(resourceName, "description", ""),
 					resource.TestCheckResourceAttr(resourceName, "readme_template", ""),
 				),
+			},
+			{
+				Config: testAccTFETDPTemplateConfig(renamed, source, variableOptions),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
+					},
+				},
+				Check: resource.TestCheckTypeSetElemNestedAttrs(resourceName, "variable_options.*", map[string]string{
+					"variable_name": envTDPModuleVariable,
+					"user_editable": "true",
+				}),
+			},
+			{
+				Config: testAccTFETDPTemplateConfig(renamed, source, ""),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
+					},
+				},
+				Check: resource.TestCheckNoResourceAttr(resourceName, "variable_options.#"),
 			},
 		},
 	})
@@ -716,7 +779,7 @@ func testAccCheckTFETDPTemplateDestroy(s *terraform.State) error {
 	return nil
 }
 
-func testAccTFETDPTemplateConfig(name, optionals string) string {
+func testAccTFETDPTemplateConfig(name, moduleSource, optionals string) string {
 	return fmt.Sprintf(`
 resource "tfe_tdp_template" "test" {
   organization  = %q
@@ -725,5 +788,5 @@ resource "tfe_tdp_template" "test" {
   module_source = %q
   module_id     = %q
 %s
-}`, envTDPOrganization, name, envTDPModuleSource, envTDPNoCodeModuleID, optionals)
+}`, envTDPOrganization, name, moduleSource, envTDPNoCodeModuleID, optionals)
 }

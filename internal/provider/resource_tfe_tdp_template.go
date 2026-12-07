@@ -27,7 +27,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
-	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
@@ -36,6 +35,8 @@ var (
 	_ resource.ResourceWithConfigure   = &resourceTFETDPTemplate{}
 	_ resource.ResourceWithModifyPlan  = &resourceTFETDPTemplate{}
 	_ resource.ResourceWithImportState = &resourceTFETDPTemplate{}
+
+	tdpTemplateNameRegexp = regexp.MustCompile(`^[a-zA-Z0-9_-]*$`)
 )
 
 type resourceTFETDPTemplate struct {
@@ -116,7 +117,10 @@ func (r *resourceTFETDPTemplate) Schema(ctx context.Context, req resource.Schema
 			"name": schema.StringAttribute{
 				Required:    true,
 				Description: "Template name. Renaming does not update existing applications' template references and can prevent their workspace upgrades.",
-				Validators:  []validator.String{stringvalidator.LengthBetween(1, 64)},
+				Validators: []validator.String{
+					stringvalidator.LengthBetween(1, 64),
+					stringvalidator.RegexMatches(tdpTemplateNameRegexp, "must contain only alphanumeric characters, underscores, and hyphens"),
+				},
 			},
 			"summary": schema.StringAttribute{
 				Required:    true,
@@ -215,6 +219,14 @@ func (r *resourceTFETDPTemplate) ModifyPlan(ctx context.Context, req resource.Mo
 		return
 	}
 
+	if !req.State.Raw.IsNull() {
+		var state modelTFETDPTemplate
+		resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+		if resp.Diagnostics.HasError() || (plan.ModuleID.Equal(state.ModuleID) && plan.ModuleSource.Equal(state.ModuleSource)) {
+			return
+		}
+	}
+
 	module, err := r.config.Client.RegistryNoCodeModules.Read(ctx, plan.ModuleID.ValueString(), nil)
 	if err != nil {
 		if errors.Is(err, tfe.ErrResourceNotFound) {
@@ -279,8 +291,8 @@ func parseTDPTemplateImport(identifier string) (string, string, error) {
 		return "", "", fmt.Errorf("expected import identifier in the format <organization>/<name>, got %q", identifier)
 	}
 	org, name := parts[0], parts[1]
-	if len(name) > 64 {
-		return "", "", fmt.Errorf("template name %q in import identifier %q exceeds 64 characters; expected <organization>/<name>", name, identifier)
+	if len(name) > 64 || !tdpTemplateNameRegexp.MatchString(name) {
+		return "", "", fmt.Errorf("template name %q in import identifier %q must be 1-64 characters and contain only alphanumeric characters, underscores, and hyphens; expected <organization>/<name>", name, identifier)
 	}
 	return org, name, nil
 }
@@ -313,7 +325,13 @@ func (r *resourceTFETDPTemplate) Create(ctx context.Context, req resource.Create
 		return
 	}
 
-	r.saveWrittenTemplate(ctx, org, result, &resp.State, &resp.Diagnostics)
+	model, diags := modelFromTDPTemplate(ctx, org, result)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	resp.Diagnostics.Append(resp.State.Set(ctx, &model)...)
 }
 
 func (r *resourceTFETDPTemplate) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -381,7 +399,13 @@ func (r *resourceTFETDPTemplate) Update(ctx context.Context, req resource.Update
 		return
 	}
 
-	r.saveWrittenTemplate(ctx, org, result, &resp.State, &resp.Diagnostics)
+	model, diags := modelFromTDPTemplate(ctx, org, result)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	resp.Diagnostics.Append(resp.State.Set(ctx, &model)...)
 }
 
 func (r *resourceTFETDPTemplate) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
@@ -423,45 +447,6 @@ func (r *resourceTFETDPTemplate) confirmNotFound(
 		return false
 	}
 	return true
-}
-
-func (r *resourceTFETDPTemplate) saveWrittenTemplate(
-	ctx context.Context,
-	org string,
-	result models.TdpTemplateEnvelopeable,
-	state *tfsdk.State,
-	diags *diag.Diagnostics,
-) {
-	var id string
-	var attrs models.TdpTemplates_attributesable
-	if result != nil && result.GetData() != nil {
-		id = valueOrZero(result.GetData().GetId())
-		attrs = result.GetData().GetAttributes()
-	}
-	if id == "" {
-		diags.AddError("Incomplete TDP template response", "The API response did not include a template ID.")
-		return
-	}
-
-	if attrs == nil || attrs.GetName() == nil || attrs.GetSummary() == nil || attrs.GetModuleSource() == nil || attrs.GetModuleId() == nil {
-		fetched, err := r.templates(org).ByTemplate_id(id).Get(ctx, nil)
-		if err != nil {
-			diags.AddError(
-				"Error reading TDP template after write",
-				fmt.Sprintf("Could not read TDP template %q in organization %q: %s", id, org, err),
-			)
-			return
-		}
-		result = fetched
-	}
-
-	model, convertDiags := modelFromTDPTemplate(ctx, org, result)
-	diags.Append(convertDiags...)
-	if diags.HasError() {
-		return
-	}
-
-	diags.Append(state.Set(ctx, &model)...)
 }
 
 func newTDPTemplateCreateEnvelope(ctx context.Context, plan modelTFETDPTemplate) (models.TdpTemplateEnvelopeable, diag.Diagnostics) {
