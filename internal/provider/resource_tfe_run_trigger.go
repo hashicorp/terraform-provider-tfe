@@ -163,7 +163,13 @@ func (r *resourceTFERunTrigger) Create(ctx context.Context, req resource.CreateR
 		return
 	}
 
-	model, err := r.readRunTrigger(ctx, *result.GetData().GetId())
+	plan.ID = types.StringValue(*result.GetData().GetId())
+	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	model, err := r.readRunTrigger(ctx, plan.ID.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError("Unable to create run trigger", err.Error())
 		return
