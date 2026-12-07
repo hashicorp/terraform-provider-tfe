@@ -1,0 +1,8 @@
+kind: ENHANCEMENTS
+body: Migrated tfe_run_trigger to use plugin framework instead of sdkv2
+time: 2026-12-04T16:55:58.272983-05:00
+custom:
+    Issue: ""
+    Resources: |
+        `r/tfe_run_trigger`
+    User: hwatkins05-hashicorp
