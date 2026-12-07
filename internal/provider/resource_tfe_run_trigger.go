@@ -171,7 +171,6 @@ func (r *resourceTFERunTrigger) Create(ctx context.Context, req resource.CreateR
 	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &model)...)
-
 }
 
 func (r *resourceTFERunTrigger) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {

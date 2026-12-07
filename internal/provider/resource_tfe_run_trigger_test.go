@@ -46,7 +46,6 @@ func TestAccTFERunTrigger_basic(t *testing.T) {
 }
 
 func TestAccTFERunTrigger_replaceSourceableOnChange(t *testing.T) {
-
 	var runTrigger models.RunTriggersable
 	rInt := rand.New(rand.NewSource(time.Now().UnixNano())).Int()
 	orgName := fmt.Sprintf("tst-terraform-%d", rInt)
@@ -81,7 +80,6 @@ func TestAccTFERunTrigger_replaceSourceableOnChange(t *testing.T) {
 }
 
 func TestAccTFERunTrigger_replaceWorkspaceOnChange(t *testing.T) {
-
 	var runTrigger models.RunTriggersable
 	rInt := rand.New(rand.NewSource(time.Now().UnixNano())).Int()
 	orgName := fmt.Sprintf("tst-terraform-%d", rInt)
@@ -157,7 +155,7 @@ func TestAccTFERunTrigger_duplicateTrigger(t *testing.T) {
 		Steps: []resource.TestStep{
 			{
 				Config:      testAccTFERunTrigger_duplicateTrigger(rInt),
-				ExpectError: regexp.MustCompile(".* Workspace and sourceable combination should be unique"),
+				ExpectError: regexp.MustCompile("Error creating run trigger on workspace.* with sourceable.*"),
 			},
 		},
 	})
@@ -446,8 +444,8 @@ resource "tfe_run_trigger" "foobar" {
   workspace_id  = "does-not-exist"
   sourceable_id = tfe_workspace.sourceable.id
 }`, rInt)
-
 }
+
 func testAccTFERunTrigger_many(rInt int) string {
 	return fmt.Sprintf(`
 resource "tfe_organization" "foobar" {
