@@ -206,7 +206,7 @@ Append more steps where useful: an update after the migration, or an import.
 1. Replace the contents of the resource file with a framework resource. Use
    the [mapping](#sdkv2-to-framework-mapping) below and the examples above.
    Typical structure: `New<Name>Resource()`, a resource struct holding
-   `config ConfiguredClient`, a model struct with `tfsdk` tags, then
+   `config ConfiguredClient`, a model struct with `tfsdk` tags for the attributes, then
    `Metadata`, `Schema`, `Configure`, `Create`, `Read`, `Update`, `Delete`,
    `ImportState`, and as needed `ModifyPlan`, `ConfigValidators`,
    `UpgradeState`, `IdentitySchema`, `UpgradeIdentity`.
@@ -304,6 +304,8 @@ manually.
 | `customdiff.ForceNewIf` | `RequiresReplaceIf`, or `resp.RequiresReplace` in `ModifyPlan` |
 | `SetNewComputed` | Set the attribute to unknown in `resp.Plan` |
 | Custom `Importer` | `ImportState`; accept every ID format the SDKv2 version accepted |
+| Create ends by calling Read | extract a helper that fetches by ID and returns the model |
+| Retry loop using SDK package | SDK retry package is independent of migration, continued use is accepted |
 
 ### Null and zero values
 
@@ -379,4 +381,4 @@ block.
 - [ ] Removed from `provider.go` and `sdkv2_inventory_test.go`, registered in
       `provider_next.go`.
 - [ ] The API client (go-tfe v1 / v2) didn't change.
-- [ ] Changelog entry; docs regenerated without unexpected changes.
+- [ ] Enhancement changelog entry; docs regenerated without unexpected changes.
