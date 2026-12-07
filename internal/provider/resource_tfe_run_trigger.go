@@ -150,7 +150,7 @@ func (r *resourceTFERunTrigger) Create(ctx context.Context, req resource.CreateR
 			return nil
 		}
 
-		if strings.Contains(postErr.Error(), "Run trigger creation locked") {
+		if strings.Contains(postErr.Error(), "Run Trigger creation locked") {
 			tflog.Debug(ctx, "Unable to create run trigger: workspace locked")
 			return retry.RetryableError(postErr)
 		}
@@ -159,7 +159,7 @@ func (r *resourceTFERunTrigger) Create(ctx context.Context, req resource.CreateR
 	})
 
 	if err != nil {
-		resp.Diagnostics.AddError("Unable to create run trigger", fmt.Sprintf("Error creating run trigger on workspace %s with sourceable %s", workspaceID, sourceableID))
+		resp.Diagnostics.AddError("Unable to create run trigger", fmt.Errorf("Error creating run trigger on workspace %s with sourceable %s: %w", workspaceID, sourceableID, err).Error())
 		return
 	}
 
