@@ -6,8 +6,27 @@ updates:
 - package-ecosystem: gomod
   directory: "/"
   schedule:
-    interval: daily
+    interval: weekly
+  groups:
+    terraform-plugin:
+      patterns:
+      - "github.com/hashicorp/terraform-plugin-*"
+    go-tfe:
+      patterns:
+      - "github.com/hashicorp/go-tfe*"
+    gomod:
+      patterns:
+      - "*"
+      update-types:
+      - minor
+      - patch
 - package-ecosystem: github-actions
-  directory: "/"
+  directories:
+  - "/"
+  - "/.github/actions/*"
   schedule:
-    interval: daily
+    interval: weekly
+  groups:
+    actions:
+      patterns:
+      - "*"
