@@ -136,7 +136,7 @@ func (r *resourceTFETDPTemplate) Schema(ctx context.Context, req resource.Schema
 			},
 			"module_source": schema.StringAttribute{
 				Required:      true,
-				Description:   "Registry source address of the template's no-code module. Changing it replaces the template.",
+				Description:   "Registry source address of the template's no-code module, as `<hostname>/<namespace>/<name>/<provider>` or `<registry name>/<namespace>/<name>/<provider>` (for example, `private/my-org/web-service/aws`). Changing it replaces the template.",
 				PlanModifiers: replace,
 				Validators: []validator.String{
 					stringvalidator.LengthAtMost(256),
@@ -264,12 +264,13 @@ func (r *resourceTFETDPTemplate) ModifyPlan(ctx context.Context, req resource.Mo
 	}
 
 	plannedSource := plan.ModuleSource.ValueString()
+	registryNameForm := string(registry.RegistryName) + "/" + source
 	matchesPublicShorthand := registry.RegistryName == tfe.PublicRegistry && plannedSource == source
-	if plannedSource != expected && !matchesPublicShorthand {
+	if plannedSource != expected && plannedSource != registryNameForm && !matchesPublicShorthand {
 		resp.Diagnostics.AddAttributeError(
 			path.Root("module_source"),
 			"Module references do not match",
-			fmt.Sprintf("No-code module %q refers to %s, not %s.", plan.ModuleID.ValueString(), expected, plannedSource),
+			fmt.Sprintf("No-code module %q refers to %s or %s, not %s.", plan.ModuleID.ValueString(), expected, registryNameForm, plannedSource),
 		)
 	}
 }
@@ -440,6 +441,11 @@ func (r *resourceTFETDPTemplate) confirmNotFound(
 	diags *diag.Diagnostics,
 ) bool {
 	if _, err := r.templates(org).Get(ctx, nil); err != nil {
+		if errors.Is(err, tfev2.ErrNotFound) {
+			if _, orgErr := r.config.Client.Organizations.Read(ctx, org); errors.Is(orgErr, tfe.ErrResourceNotFound) {
+				return true
+			}
+		}
 		diags.AddError(
 			fmt.Sprintf("Error %s TDP template", action),
 			fmt.Sprintf("Received 404 %s TDP template %q in organization %q, and TDP availability check failed: %s", action, id, org, err),

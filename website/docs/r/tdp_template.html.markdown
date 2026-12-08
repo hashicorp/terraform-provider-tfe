@@ -55,7 +55,7 @@ resource "tfe_tdp_template" "example" {
 ### Required
 
 - `module_id` (String) ID of the no-code module corresponding to module_source. Changing it replaces the template.
-- `module_source` (String) Registry source address of the template's no-code module. Changing it replaces the template.
+- `module_source` (String) Registry source address of the template's no-code module, as `<hostname>/<namespace>/<name>/<provider>` or `<registry name>/<namespace>/<name>/<provider>` (for example, `private/my-org/web-service/aws`). Changing it replaces the template.
 - `name` (String) Template name. Renaming does not update existing applications' template references and can prevent their workspace upgrades.
 - `summary` (String) Short summary displayed in the developer portal.
 
