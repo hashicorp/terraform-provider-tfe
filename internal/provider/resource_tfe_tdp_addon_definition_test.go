@@ -327,6 +327,7 @@ func TestTDPAddonDefinitionReadAndDelete404Handling(t *testing.T) {
 	tests := []struct {
 		name         string
 		listStatus   int
+		orgStatus    int
 		expectError  bool
 		expectRemove bool
 	}{
@@ -339,8 +340,16 @@ func TestTDPAddonDefinitionReadAndDelete404Handling(t *testing.T) {
 		{
 			name:         "tdp unavailable returns error on both read and delete",
 			listStatus:   http.StatusNotFound,
+			orgStatus:    http.StatusOK,
 			expectError:  true,
 			expectRemove: false,
+		},
+		{
+			name:         "deleted organization removes state on read and succeeds on delete",
+			listStatus:   http.StatusNotFound,
+			orgStatus:    http.StatusNotFound,
+			expectError:  false,
+			expectRemove: true,
 		},
 	}
 
@@ -364,9 +373,21 @@ func TestTDPAddonDefinitionReadAndDelete404Handling(t *testing.T) {
 					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
 				}
 			}))
+			client := testTDPAddonDefinitionGoTFEClient(t, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				require.Equal(t, "/api/v2/organizations/my-org", req.URL.Path)
+				if tc.orgStatus == http.StatusOK {
+					writeTDPAddonDefinitionJSONAPI(t, w, http.StatusOK, map[string]any{
+						"data": map[string]any{"id": "my-org", "type": "organizations", "attributes": map[string]any{"name": "my-org"}},
+					})
+				} else {
+					writeTDPAddonDefinitionJSONAPI(t, w, http.StatusNotFound, map[string]any{
+						"errors": []map[string]any{{"status": "404", "title": "not found"}},
+					})
+				}
+			}))
 
 			r := &resourceTFETDPAddonDefinition{
-				config: ConfiguredClient{ClientV2: clientV2},
+				config: ConfiguredClient{Client: client, ClientV2: clientV2},
 			}
 			s := testTDPAddonDefinitionSchema(t, r)
 			initialModel := modelTFETDPAddonDefinition{
@@ -601,6 +622,7 @@ func TestTDPAddonDefinitionModifyPlan(t *testing.T) {
 			expectError  bool
 		}{
 			{name: "private full address", registryName: "private", moduleSource: "app.terraform.io/my-org/postgres/aws"},
+			{name: "private registry-name address", registryName: "private", moduleSource: "private/my-org/postgres/aws"},
 			{name: "private bare address", registryName: "private", moduleSource: "my-org/postgres/aws", expectError: true},
 			{name: "public bare address", registryName: "public", moduleSource: "my-org/postgres/aws"},
 			{name: "wrong module", registryName: "private", moduleSource: "app.terraform.io/my-org/other/aws", expectError: true},

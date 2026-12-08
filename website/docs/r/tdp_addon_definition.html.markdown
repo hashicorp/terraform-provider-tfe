@@ -55,7 +55,7 @@ resource "tfe_tdp_addon_definition" "example" {
 ### Required
 
 - `module_id` (String) ID of the no-code module corresponding to module_source. Changing it replaces the add-on definition.
-- `module_source` (String) Registry source address of the add-on definition's no-code module. Changing it replaces the add-on definition.
+- `module_source` (String) Registry source address of the add-on definition's no-code module, as `<hostname>/<namespace>/<name>/<provider>` or `<registry name>/<namespace>/<name>/<provider>` (for example, `private/my-org/postgres/aws`). Changing it replaces the add-on definition.
 - `name` (String) Add-on definition name.
 - `summary` (String) Short summary displayed in the developer portal.
 
