@@ -381,4 +381,4 @@ block.
 - [ ] Removed from `provider.go` and `sdkv2_inventory_test.go`, registered in
       `provider_next.go`.
 - [ ] The API client (go-tfe v1 / v2) didn't change.
-- [ ] Enhancement changelog entry; docs regenerated without unexpected changes.
+- [ ] Notes changelog entry; docs regenerated without unexpected changes.
