@@ -39,7 +39,8 @@ and this repository's history.
 
 1. **Configuration must not change.** Breaking changes are only allowed in a
    major release. If a faithful migration is not possible, stop and raise it
-   with the team instead of changing behavior.
+   with the team, providing clearly outlined migration blockers instead of
+   changing behavior.
 2. **Tests first.** Make sure the SDKv2 implementation is well tested, and
    write the migration tests before writing framework code.
 3. **Nested blocks stay blocks.** Use `ListNestedBlock` / `SetNestedBlock`,
@@ -125,6 +126,14 @@ default, forces replacement, sensitive, deprecated, validation, diff
 suppression, normalization. For the resource: every accepted import ID
 format, what Read does when the object no longer exists, what
 `CustomizeDiff` does, and any state upgraders.
+
+Go through the following checklist for known cases that might be blockers. If
+you come across one of these, stop and investigate before proceeding, and
+keep track of this as detailed in [step 6](#step-6-open-the-pull-request).
+- [ ] Does the resource use a custom importer?
+- [ ] Does the resource use state upgraders?
+- [ ] Does the resource use `DiffSuppressFunc` or `StateFunc` with no direct equivalent?
+- [ ] Does the resource use `CustomizeDiff` that reads the entire resource?
 
 **Record:** the facts and the attribute table.
 
@@ -265,6 +274,12 @@ manually.
   migrated to the plugin framework. No changes in behavior are expected."
   ([changelog process](changelog-process.md))
 - Fill in the PR description from the steps above.
+- In the PR body, add two short bulleted lists:
+   - Framework opportunities: places where the framework could be leveraged for a better implementation, or where the behavior would stay identical
+   but the code could be better (ex: validators, `Update` simplification, etc.). Include the reasoning behind the current implementation,
+   especially if it comes from details outlined in this file.
+   - Blockers: areas where the migration would require logic changes using the framework to be done faithfully (see [Rule 1](#rules)) and areas where a faithful migration
+   would change observable plan, state or API behaviors (ex: null-versus-"", lost `DiffSuppress`, changes to import ID handling, etc.).
 - Ask for review against the [review checklist](#review-checklist).
 
 ## SDKv2 to framework mapping
