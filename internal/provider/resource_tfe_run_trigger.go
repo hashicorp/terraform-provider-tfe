@@ -50,7 +50,7 @@ func modelFromRunTrigger(env models.RunTriggersEnvelopeable) (modelTFERunTrigger
 	}, nil
 }
 
-func runTriggerCreateEnvelope(sourceableID string) *models.RunTriggersEnvelope { // TO-DO: if this is just for create, add that to name
+func runTriggerCreateEnvelope(sourceableID string) *models.RunTriggersEnvelope {
 	sourceableData := models.NewWorkspacesHasOne_data()
 	sourceableData.SetId(&sourceableID)
 	wsType := models.WORKSPACES_WORKSPACESIDENTIFIER_TYPE
