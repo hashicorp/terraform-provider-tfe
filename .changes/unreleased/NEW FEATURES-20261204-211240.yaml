@@ -1,0 +1,6 @@
+kind: NEW FEATURES
+body: Adds a resource to manage Terraform Developer Portal application templates backed by no-code modules. Terraform Developer Portal is in public beta.
+time: 2026-12-04T16:12:40.000000-05:00
+custom:
+    Resources: r/tfe_tdp_template
+    User: IBeauM
