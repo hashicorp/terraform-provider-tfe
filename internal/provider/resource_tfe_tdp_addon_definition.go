@@ -209,67 +209,6 @@ func (r *resourceTFETDPAddonDefinition) ModifyPlan(ctx context.Context, req reso
 	}
 
 	modifyPlanForDefaultOrganizationChange(ctx, r.config.Organization, req.State, req.Config, req.Plan, resp)
-
-	var plan modelTFETDPAddonDefinition
-	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
-	if resp.Diagnostics.HasError() || plan.ModuleID.IsUnknown() || plan.ModuleSource.IsUnknown() {
-		return
-	}
-
-	if !req.State.Raw.IsNull() {
-		var state modelTFETDPAddonDefinition
-		resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
-		if resp.Diagnostics.HasError() || (plan.ModuleID.Equal(state.ModuleID) && plan.ModuleSource.Equal(state.ModuleSource)) {
-			return
-		}
-	}
-
-	module, err := r.config.Client.RegistryNoCodeModules.Read(ctx, plan.ModuleID.ValueString(), nil)
-	if err != nil {
-		if errors.Is(err, tfe.ErrResourceNotFound) {
-			resp.Diagnostics.AddAttributeError(
-				path.Root("module_id"),
-				"No-code module not found",
-				fmt.Sprintf("Add-on definition %q references no-code module %q, which could not be found.", plan.Name.ValueString(), plan.ModuleID.ValueString()),
-			)
-			return
-		}
-		resp.Diagnostics.AddAttributeError(
-			path.Root("module_id"),
-			"Cannot read no-code module",
-			fmt.Sprintf("Add-on definition %q references module %q: %s", plan.Name.ValueString(), plan.ModuleID.ValueString(), err),
-		)
-		return
-	}
-	if module == nil || module.RegistryModule == nil || module.RegistryModule.ID == "" {
-		resp.Diagnostics.AddError("Missing registry module", "The no-code module response did not identify its registry module.")
-		return
-	}
-
-	registry, err := r.config.Client.RegistryModules.Read(ctx, tfe.RegistryModuleID{ID: module.RegistryModule.ID})
-	if err != nil {
-		resp.Diagnostics.AddError("Cannot read registry module", err.Error())
-		return
-	}
-
-	source := strings.Join([]string{registry.Namespace, registry.Name, registry.Provider}, "/")
-	expected := source
-	if registry.RegistryName == tfe.PublicRegistry {
-		expected = "registry.terraform.io/" + source
-	} else if r.config.Hostname != "" {
-		expected = r.config.Hostname + "/" + source
-	}
-
-	plannedSource := plan.ModuleSource.ValueString()
-	registryNameForm := string(registry.RegistryName) + "/" + source
-	matchesPublicShorthand := registry.RegistryName == tfe.PublicRegistry && plannedSource == source
-	if plannedSource != expected && plannedSource != registryNameForm && !matchesPublicShorthand {
-		resp.Diagnostics.AddAttributeError(
-			path.Root("module_source"),
-			"Module references do not match",
-			fmt.Sprintf("No-code module %q refers to %s or %s, not %s.", plan.ModuleID.ValueString(), expected, registryNameForm, plannedSource),
-		)
-	}
 }
 
 func (r *resourceTFETDPAddonDefinition) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
@@ -430,6 +369,8 @@ func (r *resourceTFETDPAddonDefinition) Delete(ctx context.Context, req resource
 	}
 }
 
+// confirmNotFound reports whether a 404 means the add-on definition is gone. TDP also returns 404 when
+// it's unavailable in the organization (keep state) or the organization was deleted (remove state).
 func (r *resourceTFETDPAddonDefinition) confirmNotFound(
 	ctx context.Context,
 	org, action, id string,
