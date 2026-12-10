@@ -204,6 +204,7 @@ func (p *frameworkProvider) Resources(ctx context.Context) []func() resource.Res
 		NewSSHKey,
 		NewStackPolicySetResource,
 		NewStackPolicySetExclusionResource,
+		NewStackNotificationConfigurationResource,
 		NewStackResource,
 		NewStackVariableSetResource,
 		NewTeamNotificationConfigurationResource,

@@ -1,0 +1,1 @@
+terraform import tfe_stack_notification_configuration.example nc-xxxxxxxxxxxxxxxx

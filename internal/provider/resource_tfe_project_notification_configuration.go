@@ -48,31 +48,33 @@ func (r *resourceTFEProjectNotificationConfiguration) Metadata(ctx context.Conte
 }
 
 type modelTFEProjectNotificationConfiguration struct {
-	ID              types.String `tfsdk:"id"`
-	Name            types.String `tfsdk:"name"`
-	DestinationType types.String `tfsdk:"destination_type"`
-	EmailAddresses  types.Set    `tfsdk:"email_addresses"`
-	EmailUserIDs    types.Set    `tfsdk:"email_user_ids"`
-	Enabled         types.Bool   `tfsdk:"enabled"`
-	Token           types.String `tfsdk:"token"`
-	TokenWO         types.String `tfsdk:"token_wo"`
-	TokenWOVersion  types.Int64  `tfsdk:"token_wo_version"`
-	Triggers        types.Set    `tfsdk:"triggers"`
-	URL             types.String `tfsdk:"url"`
-	URLWO           types.String `tfsdk:"url_wo"`
-	URLWOVersion    types.Int64  `tfsdk:"url_wo_version"`
-	ProjectID       types.String `tfsdk:"project_id"`
+	ID               types.String `tfsdk:"id"`
+	Name             types.String `tfsdk:"name"`
+	DestinationType  types.String `tfsdk:"destination_type"`
+	EmailAddresses   types.Set    `tfsdk:"email_addresses"`
+	EmailUserIDs     types.Set    `tfsdk:"email_user_ids"`
+	ExcludedStackIDs types.Set    `tfsdk:"excluded_stack_ids"`
+	Enabled          types.Bool   `tfsdk:"enabled"`
+	Token            types.String `tfsdk:"token"`
+	TokenWO          types.String `tfsdk:"token_wo"`
+	TokenWOVersion   types.Int64  `tfsdk:"token_wo_version"`
+	Triggers         types.Set    `tfsdk:"triggers"`
+	URL              types.String `tfsdk:"url"`
+	URLWO            types.String `tfsdk:"url_wo"`
+	URLWOVersion     types.Int64  `tfsdk:"url_wo_version"`
+	ProjectID        types.String `tfsdk:"project_id"`
 }
 
 // modelFromTFEProjectNotificationConfiguration builds a modelTFEProjectNotificationConfiguration
 // struct from a v2 notification configuration resource.
-func modelFromTFEProjectNotificationConfiguration(v models.NotificationConfigurationsable, tokenWOVersion types.Int64, urlWOVersion types.Int64, lastValue types.String, priorTriggers types.Set) (*modelTFEProjectNotificationConfiguration, diag.Diagnostics) {
+func modelFromTFEProjectNotificationConfiguration(ctx context.Context, v models.NotificationConfigurationsable, tokenWOVersion types.Int64, urlWOVersion types.Int64, lastValue types.String, priorTriggers types.Set, requireExcludedStacks bool) (*modelTFEProjectNotificationConfiguration, diag.Diagnostics) {
 	var diags diag.Diagnostics
 	result := modelTFEProjectNotificationConfiguration{
-		ID:             types.StringValue(valueOrZero(v.GetId())),
-		ProjectID:      types.StringValue(notificationConfigurationSubscribableID(v.GetRelationships())),
-		TokenWOVersion: tokenWOVersion,
-		URLWOVersion:   urlWOVersion,
+		ID:               types.StringValue(valueOrZero(v.GetId())),
+		ProjectID:        types.StringValue(notificationConfigurationSubscribableID(v.GetRelationships())),
+		TokenWOVersion:   tokenWOVersion,
+		URLWOVersion:     urlWOVersion,
+		ExcludedStackIDs: types.SetNull(types.StringType),
 	}
 
 	var emailAddresses, triggers []string
@@ -86,6 +88,40 @@ func modelFromTFEProjectNotificationConfiguration(v models.NotificationConfigura
 		emailAddresses = attrs.GetEmailAddresses()
 		triggers = attrs.GetTriggers()
 		url = valueOrZero(attrs.GetUrl())
+		rawIDs, ok := attrs.GetAdditionalData()["excluded-stack-ids"]
+		if ok {
+			rawList, ok := rawIDs.([]any)
+			if !ok {
+				diags.AddError("Invalid excluded stack IDs in API response", fmt.Sprintf("Expected an array of stack IDs, got %T.", rawIDs))
+				return nil, diags
+			}
+			ids := make([]string, 0, len(rawList))
+			for _, rawID := range rawList {
+				switch id := rawID.(type) {
+				case string:
+					ids = append(ids, id)
+				case *string:
+					if id == nil {
+						diags.AddError("Invalid excluded stack IDs in API response", "Expected a stack ID string, got null.")
+						return nil, diags
+					}
+					ids = append(ids, *id)
+				default:
+					diags.AddError("Invalid excluded stack IDs in API response", fmt.Sprintf("Expected a stack ID string, got %T.", rawID))
+					return nil, diags
+				}
+			}
+			result.ExcludedStackIDs, diags = types.SetValueFrom(ctx, types.StringType, ids)
+			if diags.HasError() {
+				return nil, diags
+			}
+		} else if requireExcludedStacks {
+			diags.AddError("Excluded stack IDs unavailable", "The API did not return excluded stack IDs. Verify that stack notifications are enabled for the organization.")
+			return nil, diags
+		}
+	} else if requireExcludedStacks {
+		diags.AddError("Excluded stack IDs unavailable", "The API did not return excluded stack IDs. Verify that stack notifications are enabled for the organization.")
+		return nil, diags
 	}
 
 	if len(emailAddresses) == 0 {
@@ -147,6 +183,33 @@ func modelFromTFEProjectNotificationConfiguration(v models.NotificationConfigura
 	return &result, diags
 }
 
+func setProjectNotificationExcludedStacks(ctx context.Context, envelope *models.NotificationConfigurationsEnvelope, config, plan types.Set) diag.Diagnostics {
+	var diags diag.Diagnostics
+	if config.IsNull() {
+		return diags
+	}
+	if plan.IsUnknown() || plan.IsNull() {
+		diags.AddError("Excluded stack IDs unavailable", "The planned excluded stack IDs must be known before updating the notification configuration.")
+		return diags
+	}
+	var values []types.String
+	diags.Append(plan.ElementsAs(ctx, &values, false)...)
+	if diags.HasError() {
+		return diags
+	}
+	ids := make([]string, 0, len(values))
+	for _, value := range values {
+		if value.IsNull() || value.IsUnknown() {
+			diags.AddError("Excluded stack IDs unavailable", "Each excluded stack ID must be a known, non-null string.")
+			return diags
+		}
+		ids = append(ids, value.ValueString())
+	}
+	// go-tfe v2 does not yet model the excluded-stack-ids API attribute.
+	envelope.GetData().GetAttributes().GetAdditionalData()["excluded-stack-ids"] = ids
+	return diags
+}
+
 // Configure implements resource.ResourceWithConfigure
 func (r *resourceTFEProjectNotificationConfiguration) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
 	// Early exit if provider is unconfigured (i.e. we're only validating config or something)
@@ -167,7 +230,7 @@ func (r *resourceTFEProjectNotificationConfiguration) Configure(ctx context.Cont
 func (r *resourceTFEProjectNotificationConfiguration) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		Description: "Manages a project notification configuration." +
-			"\n\nHCP Terraform can be configured to send notifications for run state transitions within a project. Project notification configurations allow you to specify a URL, destination type, and what events will trigger the notification. Each project can have up to 20 notification configurations, and they apply to all runs for all workspaces within that project.",
+			"\n\nHCP Terraform can be configured to send notifications for run and stack deployment state transitions within a project. Project notification configurations allow you to specify a URL, destination type, and what events will trigger the notification. Each project can have up to 20 notification configurations. Stack notifications require the feature to be enabled for the organization.",
 		Version: 0,
 
 		Attributes: map[string]schema.Attribute{
@@ -226,6 +289,13 @@ func (r *resourceTFEProjectNotificationConfiguration) Schema(ctx context.Context
 				},
 			},
 
+			"excluded_stack_ids": schema.SetAttribute{
+				Description: "IDs of stacks in this project to exclude from notifications. Requires stack notifications to be enabled for the organization. Set to an empty set to remove all stack exclusions; omit to leave exclusions unmanaged.",
+				Optional:    true,
+				Computed:    true,
+				ElementType: types.StringType,
+			},
+
 			"enabled": schema.BoolAttribute{
 				MarkdownDescription: "Whether the project notification configuration should be enabled or not. Disabled configurations will not send any notifications. Defaults to `false`.",
 				Optional:            true,
@@ -273,7 +343,7 @@ func (r *resourceTFEProjectNotificationConfiguration) Schema(ctx context.Context
 			},
 
 			"triggers": schema.SetAttribute{
-				Description: "The array of triggers for which this project notification configuration will send notifications. If omitted, no notification triggers are configured. Valid values are `run:created`, `run:planning`, `run:needs_attention`, `run:pending_apply_approval`, `run:cost_estimated`, `run:policy_override_required`, `run:policies_checked`, `run:applying`, `run:completed`, `run:errored`, `run:run_errored`, `run:run_canceled`, `run:policy_soft_failed`, `assessment:check_failure`, `assessment:drifted`, `assessment:failed`, `workspace:auto_destroy_reminder`, or `workspace:auto_destroy_run_results`.",
+				Description: "The array of triggers for which this project notification configuration will send notifications. If omitted, no notification triggers are configured. Valid values are `run:created`, `run:planning`, `run:needs_attention`, `run:pending_apply_approval`, `run:cost_estimated`, `run:policy_override_required`, `run:policies_checked`, `run:applying`, `run:completed`, `run:errored`, `run:run_errored`, `run:run_canceled`, `run:policy_soft_failed`, `assessment:check_failure`, `assessment:drifted`, `assessment:failed`, `workspace:auto_destroy_reminder`, `workspace:auto_destroy_run_results`, `deployment_group:pre_deploying`, `deployment_group:deploying`, `deployment_group:succeeded`, `deployment_group:failed`, or `deployment_group:abandoned`. Deployment group triggers require stack notifications to be enabled for the organization.",
 				Optional:    true,
 				ElementType: types.StringType,
 				Validators: []validator.Set{
@@ -297,6 +367,11 @@ func (r *resourceTFEProjectNotificationConfiguration) Schema(ctx context.Context
 							"assessment:failed",
 							"workspace:auto_destroy_reminder",
 							"workspace:auto_destroy_run_results",
+							"deployment_group:pre_deploying",
+							"deployment_group:deploying",
+							"deployment_group:succeeded",
+							"deployment_group:failed",
+							"deployment_group:abandoned",
 						),
 					),
 				},
@@ -438,6 +513,10 @@ func (r *resourceTFEProjectNotificationConfiguration) Create(ctx context.Context
 		resp.Diagnostics.AddError("Unable to create project notification configuration", err.Error())
 		return
 	}
+	resp.Diagnostics.Append(setProjectNotificationExcludedStacks(ctx, envelope, config.ExcludedStackIDs, plan.ExcludedStackIDs)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 
 	tflog.Debug(ctx, "Creating project notification configuration")
 	pncEnvelope, err := r.config.ClientV2.API.Projects().ByProject_id(projectID).NotificationConfigurations().Post(ctx, envelope, nil)
@@ -456,7 +535,7 @@ func (r *resourceTFEProjectNotificationConfiguration) Create(ctx context.Context
 		return
 	}
 
-	result, diags := modelFromTFEProjectNotificationConfiguration(pnc, plan.TokenWOVersion, plan.URLWOVersion, lastTokenValue, plan.Triggers)
+	result, diags := modelFromTFEProjectNotificationConfiguration(ctx, pnc, plan.TokenWOVersion, plan.URLWOVersion, lastTokenValue, plan.Triggers, !config.ExcludedStackIDs.IsNull())
 	if diags.HasError() {
 		resp.Diagnostics.Append(diags...)
 		return
@@ -497,7 +576,7 @@ func (r *resourceTFEProjectNotificationConfiguration) Read(ctx context.Context, 
 		return
 	}
 
-	result, diags := modelFromTFEProjectNotificationConfiguration(pncEnvelope.GetData(), state.TokenWOVersion, state.URLWOVersion, state.Token, state.Triggers)
+	result, diags := modelFromTFEProjectNotificationConfiguration(ctx, pncEnvelope.GetData(), state.TokenWOVersion, state.URLWOVersion, state.Token, state.Triggers, !state.ExcludedStackIDs.IsNull())
 	if diags.HasError() {
 		resp.Diagnostics.Append(diags...)
 		return
@@ -588,6 +667,10 @@ func (r *resourceTFEProjectNotificationConfiguration) Update(ctx context.Context
 		resp.Diagnostics.AddError("Unable to update project notification configuration", err.Error())
 		return
 	}
+	resp.Diagnostics.Append(setProjectNotificationExcludedStacks(ctx, envelope, config.ExcludedStackIDs, plan.ExcludedStackIDs)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 
 	tflog.Debug(ctx, "Updating project notification configuration")
 	pncEnvelope, err := r.config.ClientV2.API.NotificationConfigurations().ByNotification_configuration_id(state.ID.ValueString()).Patch(ctx, envelope, nil)
@@ -606,7 +689,7 @@ func (r *resourceTFEProjectNotificationConfiguration) Update(ctx context.Context
 		return
 	}
 
-	result, diags := modelFromTFEProjectNotificationConfiguration(pnc, plan.TokenWOVersion, plan.URLWOVersion, lastTokenValue, plan.Triggers)
+	result, diags := modelFromTFEProjectNotificationConfiguration(ctx, pnc, plan.TokenWOVersion, plan.URLWOVersion, lastTokenValue, plan.Triggers, !config.ExcludedStackIDs.IsNull() || !state.ExcludedStackIDs.IsNull())
 	if diags.HasError() {
 		resp.Diagnostics.Append(diags...)
 		return
