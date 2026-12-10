@@ -3,14 +3,14 @@ layout: "tfe"
 page_title: "Terraform Enterprise: Resource tfe_project_notification_configuration"
 description: |-
   Manages a project notification configuration.
-  HCP Terraform can be configured to send notifications for run state transitions within a project. Project notification configurations allow you to specify a URL, destination type, and what events will trigger the notification. Each project can have up to 20 notification configurations, and they apply to all runs for all workspaces within that project.
+  HCP Terraform can be configured to send notifications for run and stack deployment state transitions within a project. Project notification configurations allow you to specify a URL, destination type, and what events will trigger the notification. Each project can have up to 20 notification configurations. Stack notifications require the feature to be enabled for the organization.
 ---
 
 # Resource: tfe_project_notification_configuration
 
 Manages a project notification configuration.
 
-HCP Terraform can be configured to send notifications for run state transitions within a project. Project notification configurations allow you to specify a URL, destination type, and what events will trigger the notification. Each project can have up to 20 notification configurations, and they apply to all runs for all workspaces within that project.
+HCP Terraform can be configured to send notifications for run and stack deployment state transitions within a project. Project notification configurations allow you to specify a URL, destination type, and what events will trigger the notification. Each project can have up to 20 notification configurations. Stack notifications require the feature to be enabled for the organization.
 
 ## Example Usage
 
@@ -95,6 +95,36 @@ resource "tfe_project_notification_configuration" "test" {
 ```
 
 ```terraform
+# Exclude a stack from project deployment notifications.
+# Stack notifications must be enabled for the organization.
+
+resource "tfe_organization" "test" {
+  name  = "my-org-name"
+  email = "admin@example.com"
+}
+
+resource "tfe_project" "test" {
+  name         = "my-project-name"
+  organization = tfe_organization.test.name
+}
+
+resource "tfe_stack" "test" {
+  name       = "my-stack"
+  project_id = tfe_project.test.id
+}
+
+resource "tfe_project_notification_configuration" "test" {
+  name               = "deployment-notifications"
+  project_id         = tfe_project.test.id
+  enabled            = true
+  destination_type   = "generic"
+  triggers           = ["deployment_group:succeeded", "deployment_group:failed"]
+  url                = "https://example.com/webhook"
+  excluded_stack_ids = [tfe_stack.test.id]
+}
+```
+
+```terraform
 # With destination_type of generic using write-only token
 
 variable "notification_token" {
@@ -139,12 +169,13 @@ resource "tfe_project_notification_configuration" "test" {
 - `email_addresses` (Set of String) (Terraform Enterprise Only) A list of email addresses. This value **must not** be provided if `destination_type` is `generic`, `microsoft-teams`, or `slack`.
 - `email_user_ids` (Set of String) A list of user IDs. This value **must not** be provided if `destination_type` is `generic`, `microsoft-teams`, or `slack`.
 - `enabled` (Boolean) Whether the project notification configuration should be enabled or not. Disabled configurations will not send any notifications. Defaults to `false`.
+- `excluded_stack_ids` (Set of String) IDs of stacks in this project to exclude from notifications. Requires stack notifications to be enabled for the organization. Set to an empty set to remove all stack exclusions; omit to leave exclusions unmanaged.
 - `token` (String, Sensitive) A write-only secure token for the notification configuration, which can be used by the receiving server to verify request authenticity when configured for notification configurations with a destination type of `generic`. Defaults to `null`. This value **must not** be provided if `destination_type` is `email`, `microsoft-teams`, or `slack`.
 - `token_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Write-only alternative to `token`. Never stored in Terraform state. Cannot be used with `token`. This value _must not_ be provided if `destination_type` is `email`, `microsoft-teams`, or `slack`. The provider automatically detects changes by storing a SHA-256 hash of the value in [private state](https://developer.hashicorp.com/terraform/plugin/framework/resources/private-state) and incrementing `token_wo_version` when it changes. No additional configuration is required.
 
 For maximum privacy — to prevent even the hash from being stored — omit `token_wo` from your config and set `token_wo_version` manually instead, incrementing it whenever you need to push a new token value.
 - `token_wo_version` (Number) Tracks the version of `token_wo`. In **auto-managed mode** (the default when `token_wo_version` is not set in config), the provider computes this value automatically: it is set to `1` on resource creation and incremented whenever the value of `token_wo` changes. In **manual mode** (when you explicitly set `token_wo_version` in config), auto-detection is disabled and you control updates by incrementing this value yourself — no hash is stored in private state. Cannot be used with `token`.
-- `triggers` (Set of String) The array of triggers for which this project notification configuration will send notifications. If omitted, no notification triggers are configured. Valid values are `run:created`, `run:planning`, `run:needs_attention`, `run:pending_apply_approval`, `run:cost_estimated`, `run:policy_override_required`, `run:policies_checked`, `run:applying`, `run:completed`, `run:errored`, `run:run_errored`, `run:run_canceled`, `run:policy_soft_failed`, `assessment:check_failure`, `assessment:drifted`, `assessment:failed`, `workspace:auto_destroy_reminder`, or `workspace:auto_destroy_run_results`.
+- `triggers` (Set of String) The array of triggers for which this project notification configuration will send notifications. If omitted, no notification triggers are configured. Valid values are `run:created`, `run:planning`, `run:needs_attention`, `run:pending_apply_approval`, `run:cost_estimated`, `run:policy_override_required`, `run:policies_checked`, `run:applying`, `run:completed`, `run:errored`, `run:run_errored`, `run:run_canceled`, `run:policy_soft_failed`, `assessment:check_failure`, `assessment:drifted`, `assessment:failed`, `workspace:auto_destroy_reminder`, `workspace:auto_destroy_run_results`, `deployment_group:pre_deploying`, `deployment_group:deploying`, `deployment_group:succeeded`, `deployment_group:failed`, or `deployment_group:abandoned`. Deployment group triggers require stack notifications to be enabled for the organization.
 - `url` (String, Sensitive) The HTTP or HTTPS URL where notification requests will be made. This value must not be provided if `email_addresses` or `email_user_ids` is present, or if `destination_type` is `email`. Use `url_wo` instead to prevent the URL from being stored in state.
 - `url_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Write-only alternative to `url`. The HTTP or HTTPS URL where notification requests will be made. Use this instead of `url` to prevent the URL from being stored in state. Changes are detected automatically via a hash stored in private state; increment `url_wo_version` manually to force an update without changing the value.
 - `url_wo_version` (Number) Tracks the version of the write-only URL. When `url_wo` is set and this attribute is not explicitly configured, the provider automatically detects URL changes via a hash stored in private state and increments this value. Set this manually to force a URL update without changing the value, or for maximum privacy (disables hash storage).

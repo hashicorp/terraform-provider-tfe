@@ -5,6 +5,7 @@ package provider
 
 import (
 	"fmt"
+	"os"
 	"reflect"
 	"regexp"
 	"sort"
@@ -569,6 +570,49 @@ func TestAccTFEProjectNotificationConfiguration_newTriggers(t *testing.T) {
 					resource.TestCheckResourceAttr(
 						"tfe_project_notification_configuration.foobar", "url", runTasksURL()),
 				),
+			},
+		},
+	})
+}
+
+func TestAccTFEProjectNotificationConfiguration_excludedStacks(t *testing.T) {
+	skipUnlessBeta(t)
+	skipIfEnterprise(t)
+	projectID, stackID := os.Getenv("TFE_PROJECT_ID"), os.Getenv("TFE_STACK_ID")
+	if projectID == "" || stackID == "" {
+		t.Skip("Set TFE_PROJECT_ID and TFE_STACK_ID to a project and stack in an organization with stack notifications enabled.")
+	}
+	config := func(exclusions string) string {
+		return fmt.Sprintf(`
+resource "tfe_project_notification_configuration" "test" {
+  project_id         = %q
+  name               = "project-stack-exclusion-test"
+  destination_type   = "generic"
+  url                = "https://example.com/webhook"
+  triggers           = ["deployment_group:failed"]
+  excluded_stack_ids = %s
+}
+`, projectID, exclusions)
+	}
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccMuxedProviders,
+		Steps: []resource.TestStep{
+			{
+				Config: config(fmt.Sprintf("[%q]", stackID)),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("tfe_project_notification_configuration.test", "excluded_stack_ids.#", "1"),
+					resource.TestCheckTypeSetElemAttr("tfe_project_notification_configuration.test", "excluded_stack_ids.*", stackID),
+				),
+			},
+			{
+				ResourceName:      "tfe_project_notification_configuration.test",
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+			{
+				Config: config("[]"),
+				Check:  resource.TestCheckResourceAttr("tfe_project_notification_configuration.test", "excluded_stack_ids.#", "0"),
 			},
 		},
 	})
