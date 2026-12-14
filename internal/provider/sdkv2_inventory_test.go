@@ -63,7 +63,6 @@ var (
 		"tfe_organization_tags",
 		"tfe_organizations",
 		"tfe_policy_set",
-		"tfe_slug",
 		"tfe_ssh_key",
 		"tfe_team",
 		"tfe_team_access",
