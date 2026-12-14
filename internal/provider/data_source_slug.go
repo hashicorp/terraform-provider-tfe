@@ -1,59 +1,83 @@
 // Copyright IBM Corp. 2018, 2025
 // SPDX-License-Identifier: MPL-2.0
 
-// NOTE: This is a legacy resource and should be migrated to the Plugin
-// Framework if substantial modifications are planned. See
-// docs/new-resources.md if planning to use this code as boilerplate for
-// a new resource.
-
 package provider
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"log"
 	"os"
 
 	slug "github.com/hashicorp/go-slug"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-framework/datasource"
+	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
 
-func dataSourceTFESlug() *schema.Resource {
-	return &schema.Resource{
+var _ datasource.DataSource = &dataSourceTFESlug{}
+
+func NewSlugDataSource() datasource.DataSource {
+	return &dataSourceTFESlug{}
+}
+
+// dataSourceTFESlug does not call the API, so it does not implement
+// datasource.DataSourceWithConfigure.
+type dataSourceTFESlug struct{}
+
+type modelTFESlug struct {
+	ID         types.String `tfsdk:"id"`
+	SourcePath types.String `tfsdk:"source_path"`
+}
+
+// Metadata implements datasource.DataSource
+func (d *dataSourceTFESlug) Metadata(_ context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
+	resp.TypeName = req.ProviderTypeName + "_slug"
+}
+
+// Schema implements datasource.DataSource
+func (d *dataSourceTFESlug) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
+	resp.Schema = schema.Schema{
 		Description: "Represents configuration files on a local filesystem intended to be uploaded to HCP Terraform or Terraform Enterprise, in lieu of those files being sourced from a configured VCS provider." +
 			"\n\nA unique checksum is generated for the specific local directory, which allows resources such as `tfe_policy_set` to track the files and upload a new gzip compressed tar file containing configuration files (a Terraform \"slug\") when those files change.",
-
-		Read: dataSourceTFESlugRead,
-
-		Schema: map[string]*schema.Schema{
-			"id": {
+		Attributes: map[string]schema.Attribute{
+			"id": schema.StringAttribute{
 				Description: "The SHA256 checksum of the files at `source_path`. Do not rely on this value.",
-				Type:        schema.TypeString,
 				Computed:    true,
 			},
-
-			"source_path": {
+			"source_path": schema.StringAttribute{
 				Description: "The path to the directory where the files are located.",
-				Type:        schema.TypeString,
 				Required:    true,
 			},
 		},
 	}
 }
 
-func dataSourceTFESlugRead(d *schema.ResourceData, meta interface{}) error {
-	sourcePath := d.Get("source_path").(string)
+// Read implements datasource.DataSource
+func (d *dataSourceTFESlug) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
+	var data modelTFESlug
+	resp.Diagnostics.Append(req.Config.Get(ctx, &data)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 
-	log.Printf("[DEBUG] Hashing the source path files: %s", sourcePath)
+	sourcePath := data.SourcePath.ValueString()
+
+	tflog.Debug(ctx, "Hashing the source path files", map[string]any{"source_path": sourcePath})
 	chksum, err := hashPolicies(sourcePath)
 	if err != nil {
-		return fmt.Errorf("Error generating the checksum for the source path files: %w", err)
+		resp.Diagnostics.AddError(
+			"Error reading Slug",
+			fmt.Sprintf("Error generating the checksum for the source path files: %s", err),
+		)
+		return
 	}
-	d.SetId(chksum)
+	data.ID = types.StringValue(chksum)
 
-	return nil
+	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
 func hashPolicies(path string) (string, error) {
