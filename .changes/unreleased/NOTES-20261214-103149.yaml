@@ -1,0 +1,7 @@
+kind: NOTES
+body: Migrated to the plugin framework. No changes in behavior are expected.
+time: 2026-12-14T10:31:49.000000-05:00
+custom:
+    Issue: ""
+    Resources: d/tfe_slug
+    User: hwatkins05-hashicorp
