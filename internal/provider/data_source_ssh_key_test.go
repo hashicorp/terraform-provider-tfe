@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hashicorp/terraform-plugin-framework/types"
+
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 )
 
@@ -222,4 +224,30 @@ data "tfe_ssh_key" "foobar" {
   name         = "does-not-exist"
   organization = tfe_organization.foobar.id
 }`, rInt)
+}
+
+func TestSSHKeyDataSourceOrganization(t *testing.T) {
+	cases := map[string]struct {
+		configured types.String
+		provider   string
+		want       string
+		wantErr    bool
+	}{
+		"configured wins":              {types.StringValue("cfg"), "prov", "cfg", false},
+		"null uses provider":           {types.StringNull(), "prov", "prov", false},
+		"empty string uses provider":   {types.StringValue(""), "prov", "prov", false},
+		"null and no provider":         {types.StringNull(), "", "", true},
+		"empty string and no provider": {types.StringValue(""), "", "", true},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got, err := sshKeyDataSourceOrganization(tc.configured, tc.provider)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("expected error=%v, got %v", tc.wantErr, err)
+			}
+			if got != tc.want {
+				t.Fatalf("expected %q, got %q", tc.want, got)
+			}
+		})
+	}
 }
