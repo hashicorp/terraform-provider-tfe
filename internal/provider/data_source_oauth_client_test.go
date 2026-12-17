@@ -325,6 +325,78 @@ data "tfe_oauth_client" "client" {
 	})
 }
 
+// Migration tests. Data sources have no prior state, so each config passes the
+// data source's value through terraform_data, which the helper compares.
+// Each test is a distinct way of looking up the client, which changes which
+// Optional attributes Read has to fill in.
+func TestAccTFEOAuthClientDataSource_frameworkMigration_findByID(t *testing.T) {
+	rInt := rand.New(rand.NewSource(time.Now().UnixNano())).Int()
+	resource.Test(t, resource.TestCase{
+		PreCheck: func() { testAccTFEOAuthClientDataSourcePreCheck(t) },
+		Steps: testAccFrameworkMigrationSteps(t, "terraform_data", "0.84.0",
+			testAccTFEOAuthClientDataSourceConfig_findByID(rInt)+testAccTFEOAuthClientDataSourceMigrationPassthrough),
+	})
+}
+
+func TestAccTFEOAuthClientDataSource_frameworkMigration_findByName(t *testing.T) {
+	rInt := rand.New(rand.NewSource(time.Now().UnixNano())).Int()
+	resource.Test(t, resource.TestCase{
+		PreCheck: func() { testAccTFEOAuthClientDataSourcePreCheck(t) },
+		Steps: testAccFrameworkMigrationSteps(t, "terraform_data", "0.84.0",
+			testAccTFEOAuthClientDataSourceConfig_findByName(rInt)+testAccTFEOAuthClientDataSourceMigrationPassthrough),
+	})
+}
+
+func TestAccTFEOAuthClientDataSource_frameworkMigration_findByServiceProvider(t *testing.T) {
+	rInt := rand.New(rand.NewSource(time.Now().UnixNano())).Int()
+	resource.Test(t, resource.TestCase{
+		PreCheck: func() { testAccTFEOAuthClientDataSourcePreCheck(t) },
+		Steps: testAccFrameworkMigrationSteps(t, "terraform_data", "0.84.0",
+			testAccTFEOAuthClientDataSourceConfig_findByServiceProvider(rInt)+testAccTFEOAuthClientDataSourceMigrationPassthrough),
+	})
+}
+
+func TestAccTFEOAuthClientDataSource_frameworkMigration_findByNameAndServiceProvider(t *testing.T) {
+	rInt := rand.New(rand.NewSource(time.Now().UnixNano())).Int()
+	resource.Test(t, resource.TestCase{
+		PreCheck: func() { testAccTFEOAuthClientDataSourcePreCheck(t) },
+		Steps: testAccFrameworkMigrationSteps(t, "terraform_data", "0.84.0",
+			testAccTFEOAuthClientDataSourceConfig_findByNameAndServiceProvider(rInt, "github")+testAccTFEOAuthClientDataSourceMigrationPassthrough),
+	})
+}
+
+// Organization-scoped client with a project attached: project_ids is a
+// non-empty set.
+func TestAccTFEOAuthClientDataSource_frameworkMigration_withProject(t *testing.T) {
+	rInt := rand.New(rand.NewSource(time.Now().UnixNano())).Int()
+	resource.Test(t, resource.TestCase{
+		PreCheck: func() { testAccTFEOAuthClientDataSourcePreCheck(t) },
+		Steps: testAccFrameworkMigrationSteps(t, "terraform_data", "0.84.0",
+			testAccTFEOAuthClientDataSourceConfig_basic(rInt)+testAccTFEOAuthClientDataSourceMigrationPassthrough),
+	})
+}
+
+// organization = "" with the default set in a provider block (the helper has
+// no default-organization option), which must stay "" in state.
+func TestAccTFEOAuthClientDataSource_frameworkMigration_emptyOrganization(t *testing.T) {
+	defaultOrgName, rInt := setupDefaultOrganization(t)
+	resource.Test(t, resource.TestCase{
+		PreCheck: func() { testAccTFEOAuthClientDataSourcePreCheck(t) },
+		Steps: testAccFrameworkMigrationSteps(t, "terraform_data", "0.84.0",
+			fmt.Sprintf(`
+provider "tfe" {
+  organization = "%s"
+}
+`, defaultOrgName)+testAccTFEOAuthClientDataSourceConfig_emptyOrganization(defaultOrgName, rInt)+testAccTFEOAuthClientDataSourceMigrationPassthrough),
+	})
+}
+
+const testAccTFEOAuthClientDataSourceMigrationPassthrough = `
+resource "terraform_data" "oauth_client" {
+  input = data.tfe_oauth_client.client
+}
+`
+
 func testAccTFEOAuthClientDataSourceConfig_findByNameAndServiceProvider(rInt int, serviceProvider string) string {
 	return fmt.Sprintf(`
 resource "tfe_organization" "foobar" {
