@@ -213,6 +213,179 @@ func TestAccTFEOAuthClientDataSource_sameServiceProvider(t *testing.T) {
 	})
 }
 
+// Both name and service_provider set: both must match.
+func TestAccTFEOAuthClientDataSource_findByNameAndServiceProvider(t *testing.T) {
+	rInt := rand.New(rand.NewSource(time.Now().UnixNano())).Int()
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccTFEOAuthClientDataSourcePreCheck(t) },
+		ProtoV6ProviderFactories: testAccMuxedProviders,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccTFEOAuthClientDataSourceConfig_findByNameAndServiceProvider(rInt, "github"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttrPair("data.tfe_oauth_client.client", "id", "tfe_oauth_client.test", "id"),
+					resource.TestCheckResourceAttrPair("data.tfe_oauth_client.client", "oauth_client_id", "tfe_oauth_client.test", "id"),
+					resource.TestCheckResourceAttr("data.tfe_oauth_client.client", "name", fmt.Sprintf("tst-github-%d", rInt)),
+					resource.TestCheckResourceAttr("data.tfe_oauth_client.client", "service_provider", "github"),
+				),
+			},
+		},
+	})
+}
+
+// Both set but only one matches: no client is found.
+func TestAccTFEOAuthClientDataSource_nameAndServiceProviderMismatch(t *testing.T) {
+	rInt := rand.New(rand.NewSource(time.Now().UnixNano())).Int()
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccTFEOAuthClientDataSourcePreCheck(t) },
+		ProtoV6ProviderFactories: testAccMuxedProviders,
+		Steps: []resource.TestStep{
+			{
+				Config:      testAccTFEOAuthClientDataSourceConfig_findByNameAndServiceProvider(rInt, "gitlab_hosted"),
+				ExpectError: regexp.MustCompile("no OAuthClients found matching the given parameters"),
+			},
+		},
+	})
+}
+
+// Computed attributes that are empty for a plain GitHub client with no
+// projects: ado_org_name is "" and project_ids is an empty set, not null.
+func TestAccTFEOAuthClientDataSource_emptyComputedValues(t *testing.T) {
+	rInt := rand.New(rand.NewSource(time.Now().UnixNano())).Int()
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccTFEOAuthClientDataSourcePreCheck(t) },
+		ProtoV6ProviderFactories: testAccMuxedProviders,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccTFEOAuthClientDataSourceConfig_findByID(rInt),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttrPair("data.tfe_oauth_client.client", "oauth_client_id", "tfe_oauth_client.test", "id"),
+					resource.TestCheckResourceAttr("data.tfe_oauth_client.client", "ado_org_name", ""),
+					resource.TestCheckResourceAttr("data.tfe_oauth_client.client", "project_ids.#", "0"),
+					resource.TestCheckResourceAttrSet("data.tfe_oauth_client.client", "created_at"),
+					resource.TestCheckResourceAttrSet("data.tfe_oauth_client.client", "callback_url"),
+					resource.TestCheckResourceAttrSet("data.tfe_oauth_client.client", "service_provider_display_name"),
+				),
+			},
+		},
+	})
+}
+
+// When looked up by ID, name is overwritten with the API's value even if the
+// configuration set a different one.
+func TestAccTFEOAuthClientDataSource_findByIDWithDifferentName(t *testing.T) {
+	rInt := rand.New(rand.NewSource(time.Now().UnixNano())).Int()
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccTFEOAuthClientDataSourcePreCheck(t) },
+		ProtoV6ProviderFactories: testAccMuxedProviders,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccTFEOAuthClientDataSourceConfig_findByIDWithDifferentName(rInt),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttrPair("data.tfe_oauth_client.client", "id", "tfe_oauth_client.test", "id"),
+					resource.TestCheckResourceAttr("data.tfe_oauth_client.client", "name", fmt.Sprintf("tst-github-%d", rInt)),
+				),
+			},
+		},
+	})
+}
+
+// An empty organization is treated as unset, so the provider default is used.
+func TestAccTFEOAuthClientDataSource_emptyOrganization(t *testing.T) {
+	defaultOrgName, rInt := setupDefaultOrganization(t)
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccTFEOAuthClientDataSourcePreCheck(t) },
+		ProtoV6ProviderFactories: muxedProvidersWithDefaultOrganization(defaultOrgName),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccTFEOAuthClientDataSourceConfig_emptyOrganization(defaultOrgName, rInt),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttrPair("data.tfe_oauth_client.client", "id", "tfe_oauth_client.test", "id"),
+					resource.TestCheckResourceAttr("data.tfe_oauth_client.client", "organization", ""),
+				),
+			},
+		},
+	})
+}
+
+func TestAccTFEOAuthClientDataSource_invalidServiceProvider(t *testing.T) {
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccMuxedProviders,
+		Steps: []resource.TestStep{
+			{
+				Config: `
+data "tfe_oauth_client" "client" {
+  organization     = "tst-terraform-org"
+  service_provider = "not_a_provider"
+}`,
+				ExpectError: regexp.MustCompile(`expected service_provider to be one of`),
+			},
+		},
+	})
+}
+
+func testAccTFEOAuthClientDataSourceConfig_findByNameAndServiceProvider(rInt int, serviceProvider string) string {
+	return fmt.Sprintf(`
+resource "tfe_organization" "foobar" {
+	name  = "tst-terraform-%d"
+	email = "admin@company.com"
+}
+resource "tfe_oauth_client" "test" {
+	organization     = tfe_organization.foobar.name
+	api_url          = "https://api.github.com"
+	http_url         = "https://github.com"
+	name             = "tst-github-%d"
+	oauth_token      = "%s"
+	service_provider = "github"
+}
+data "tfe_oauth_client" "client" {
+	organization     = tfe_organization.foobar.name
+	name             = tfe_oauth_client.test.name
+	service_provider = "%s"
+}
+`, rInt, rInt, envGithubToken, serviceProvider)
+}
+
+func testAccTFEOAuthClientDataSourceConfig_findByIDWithDifferentName(rInt int) string {
+	return fmt.Sprintf(`
+resource "tfe_organization" "foobar" {
+	name  = "tst-terraform-%d"
+	email = "admin@company.com"
+}
+resource "tfe_oauth_client" "test" {
+	organization     = tfe_organization.foobar.name
+	api_url          = "https://api.github.com"
+	http_url         = "https://github.com"
+	name             = "tst-github-%d"
+	oauth_token      = "%s"
+	service_provider = "github"
+}
+data "tfe_oauth_client" "client" {
+	oauth_client_id = tfe_oauth_client.test.id
+	organization    = tfe_organization.foobar.name
+	name            = "tst-different-name-%d"
+}
+`, rInt, rInt, envGithubToken, rInt)
+}
+
+func testAccTFEOAuthClientDataSourceConfig_emptyOrganization(orgName string, rInt int) string {
+	return fmt.Sprintf(`
+resource "tfe_oauth_client" "test" {
+	organization     = "%s"
+	api_url          = "https://api.github.com"
+	http_url         = "https://github.com"
+	name             = "tst-github-%d"
+	oauth_token      = "%s"
+	service_provider = "github"
+}
+data "tfe_oauth_client" "client" {
+	organization = ""
+	name         = tfe_oauth_client.test.name
+}
+`, orgName, rInt, envGithubToken)
+}
+
 func testAccTFEOAuthClientDataSourceConfig_basic(rInt int) string {
 	return fmt.Sprintf(`
 resource "tfe_organization" "foobar" {
