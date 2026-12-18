@@ -17,9 +17,16 @@ import (
 	"time"
 
 	tfe "github.com/hashicorp/go-tfe"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
+	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
+	fwschema "github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-mux/tf5to6server"
 	"github.com/hashicorp/terraform-plugin-mux/tf6muxserver"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
@@ -76,7 +83,14 @@ func muxedProvidersWithConfiguredClient(config ConfiguredClient) map[string]func
 }
 
 func TestTFEOAuthClientADOOrgNameValidation(t *testing.T) {
-	validate := resourceTFEOAuthClient().Schema["ado_org_name"].ValidateFunc
+	ctx := context.Background()
+	var schemaResp fwresource.SchemaResponse
+	NewOAuthClientResource().Schema(ctx, fwresource.SchemaRequest{}, &schemaResp)
+	adoOrgName, ok := schemaResp.Schema.Attributes["ado_org_name"].(fwschema.StringAttribute)
+	if !ok {
+		t.Fatal("expected ado_org_name to be a string attribute")
+	}
+
 	tests := map[string]bool{
 		"":            true,
 		"a":           true,
@@ -89,14 +103,17 @@ func TestTFEOAuthClientADOOrgNameValidation(t *testing.T) {
 		"abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwx":  true,
 		"abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxy": false,
 	}
-
 	for value, valid := range tests {
 		t.Run(value, func(t *testing.T) {
-			_, errors := validate(value, "ado_org_name")
-			if valid && len(errors) != 0 {
-				t.Fatalf("expected %q to be valid, got %v", value, errors)
+			req := validator.StringRequest{Path: path.Root("ado_org_name"), ConfigValue: types.StringValue(value)}
+			var resp validator.StringResponse
+			for _, v := range adoOrgName.Validators {
+				v.ValidateString(ctx, req, &resp)
 			}
-			if !valid && len(errors) == 0 {
+			if valid && resp.Diagnostics.HasError() {
+				t.Fatalf("expected %q to be valid, got %v", value, resp.Diagnostics)
+			}
+			if !valid && !resp.Diagnostics.HasError() {
 				t.Fatalf("expected %q to be invalid", value)
 			}
 		})
@@ -104,19 +121,18 @@ func TestTFEOAuthClientADOOrgNameValidation(t *testing.T) {
 }
 
 func TestNewADOServiceOAuthClientEnvelopeWithADOOrgName(t *testing.T) {
-	d := schema.TestResourceDataRaw(t, resourceTFEOAuthClient().Schema, map[string]interface{}{
-		"ado_org_name":        "my-company",
-		"agent_pool_id":       "apool-123",
-		"api_url":             "https://dev.azure.com",
-		"http_url":            "https://dev.azure.com",
-		"key":                 "key",
-		"name":                "ado",
-		"oauth_token":         "token",
-		"organization_scoped": true,
-		"service_provider":    "ado_services",
-	})
-
-	envelope := newADOServiceOAuthClientEnvelope(d, true)
+	m := modelTFEOAuthClient{
+		ADOOrgName:         types.StringValue("my-company"),
+		AgentPoolID:        types.StringValue("apool-123"),
+		APIUrl:             types.StringValue("https://dev.azure.com"),
+		HTTPUrl:            types.StringValue("https://dev.azure.com"),
+		Key:                types.StringValue("key"),
+		Name:               types.StringValue("ado"),
+		OAuthToken:         types.StringValue("token"),
+		OrganizationScoped: types.BoolValue(true),
+		ServiceProvider:    types.StringValue("ado_services"),
+	}
+	envelope := newADOServiceOAuthClientEnvelope(m, true)
 	client := envelope.GetData()
 	attrs := client.GetAttributes()
 
@@ -159,16 +175,16 @@ func TestOAuthClientEnvelopeSerializesADOOrgName(t *testing.T) {
 		w.Header().Set("Content-Type", "application/vnd.api+json")
 		fmt.Fprint(w, `{"data":{"id":"oc-123","type":"oauth-clients","attributes":{"ado-org-name":"my-company"}}}`)
 	}))
-	d := schema.TestResourceDataRaw(t, resourceTFEOAuthClient().Schema, map[string]interface{}{
-		"ado_org_name":        "my-company",
-		"api_url":             "https://dev.azure.com",
-		"http_url":            "https://dev.azure.com",
-		"oauth_token":         "token",
-		"organization_scoped": true,
-		"service_provider":    "ado_services",
-	})
+	m := modelTFEOAuthClient{
+		ADOOrgName:         types.StringValue("my-company"),
+		APIUrl:             types.StringValue("https://dev.azure.com"),
+		HTTPUrl:            types.StringValue("https://dev.azure.com"),
+		OAuthToken:         types.StringValue("token"),
+		OrganizationScoped: types.BoolValue(true),
+		ServiceProvider:    types.StringValue("ado_services"),
+	}
 
-	if _, err := client.API.Organizations().ByOrganization_name("my-org").OauthClients().Post(ctx, newADOServiceOAuthClientEnvelope(d, true), nil); err != nil {
+	if _, err := client.API.Organizations().ByOrganization_name("my-org").OauthClients().Post(ctx, newADOServiceOAuthClientEnvelope(m, true), nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -198,13 +214,13 @@ func TestOAuthClientEnvelopeSerializesClearedADOOrgName(t *testing.T) {
 		w.Header().Set("Content-Type", "application/vnd.api+json")
 		fmt.Fprint(w, `{"data":{"id":"oc-123","type":"oauth-clients","attributes":{"ado-org-name":null}}}`)
 	}))
-	d := schema.TestResourceDataRaw(t, resourceTFEOAuthClient().Schema, map[string]interface{}{
-		"organization_scoped": true,
-		"service_provider":    "ado_services",
-	})
-	d.SetId("oc-123")
+	m := modelTFEOAuthClient{
+		ID:                 types.StringValue("oc-123"),
+		OrganizationScoped: types.BoolValue(true),
+		ServiceProvider:    types.StringValue("ado_services"),
+	}
 
-	if _, err := client.API.OauthClients().ByOauth_client_id(d.Id()).Patch(ctx, newADOServiceOAuthClientEnvelope(d, false), nil); err != nil {
+	if _, err := client.API.OauthClients().ByOauth_client_id("oc-123").Patch(ctx, newADOServiceOAuthClientEnvelope(m, false), nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -315,15 +331,12 @@ func TestTFEOAuthClientReadADOOrgNameByServiceProvider(t *testing.T) {
 
 				var gotName string
 				if lookup == "resource" {
-					d := schema.TestResourceDataRaw(t, resourceTFEOAuthClient().Schema, values)
-					d.SetId("oc-123")
-					if err := d.Set("ado_org_name", "stale-company"); err != nil {
-						t.Fatal(err)
-					}
-					if err := resourceTFEOAuthClientRead(d, config); err != nil {
-						t.Fatal(err)
-					}
-					gotName = d.Get("ado_org_name").(string)
+					gotName = testReadOAuthClientResourceADOOrgName(t, config, modelTFEOAuthClient{
+						ID:           types.StringValue("oc-123"),
+						Organization: types.StringValue("my-org"),
+						// A stale value that Read must replace.
+						ADOOrgName: types.StringValue("stale-company"),
+					})
 				} else {
 					// The data source is a framework data source: read it with
 					// the configuration that the lookup uses.
@@ -344,6 +357,39 @@ func TestTFEOAuthClientReadADOOrgNameByServiceProvider(t *testing.T) {
 			})
 		}
 	}
+}
+
+// testReadOAuthClientResourceADOOrgName runs the resource's Read against a
+// configured client with the given prior state, and returns the resulting
+// ado_org_name.
+func testReadOAuthClientResourceADOOrgName(t *testing.T, config ConfiguredClient, prior modelTFEOAuthClient) string {
+	t.Helper()
+	ctx := context.Background()
+
+	r := &resourceTFEOAuthClient{config: config}
+	var schemaResp fwresource.SchemaResponse
+	r.Schema(ctx, fwresource.SchemaRequest{}, &schemaResp)
+
+	objType, ok := schemaResp.Schema.Type().TerraformType(ctx).(tftypes.Object)
+	if !ok {
+		t.Fatal("expected the schema to be an object type")
+	}
+	state := tfsdk.State{Schema: schemaResp.Schema, Raw: tftypes.NewValue(objType, nil)}
+	if diags := state.Set(ctx, &prior); diags.HasError() {
+		t.Fatalf("setting prior state: %v", diags)
+	}
+
+	resp := fwresource.ReadResponse{State: state}
+	r.Read(ctx, fwresource.ReadRequest{State: state}, &resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("unexpected error reading resource: %v", resp.Diagnostics)
+	}
+
+	var adoOrgName string
+	if diags := resp.State.GetAttribute(ctx, path.Root("ado_org_name"), &adoOrgName); diags.HasError() {
+		t.Fatalf("unexpected error reading ado_org_name: %v", diags)
+	}
+	return adoOrgName
 }
 
 func TestTFEOAuthClientADOOrgNameLifecycle(t *testing.T) {
@@ -914,16 +960,14 @@ func TestAccTFEOAuthClient_defaultOrganization(t *testing.T) {
 	})
 }
 
-// An empty organization is treated as unset (SDKv2 GetOk), so the provider
-// default organization is used and written to state.
+// An empty organization is rejected: omit it, or set it to null, to use the
+// provider's default organization.
 func TestAccTFEOAuthClient_emptyOrganization(t *testing.T) {
-	oc := &tfe.OAuthClient{}
 	defaultOrgName, _ := setupDefaultOrganization(t)
 
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { testAccTFEOAuthClientPreCheck(t) },
 		ProtoV6ProviderFactories: muxedProvidersWithDefaultOrganization(defaultOrgName),
-		CheckDestroy:             testAccCheckTFEOAuthClientDestroy,
 		Steps: []resource.TestStep{
 			{
 				Config: fmt.Sprintf(`
@@ -934,10 +978,7 @@ resource "tfe_oauth_client" "foobar" {
   oauth_token      = "%s"
   service_provider = "github"
 }`, envGithubToken),
-				Check: resource.ComposeTestCheckFunc(
-					testAccCheckTFEOAuthClientExists("tfe_oauth_client.foobar", oc),
-					resource.TestCheckResourceAttr("tfe_oauth_client.foobar", "organization", defaultOrgName),
-				),
+				ExpectError: regexp.MustCompile(`organization\s+must\s+not\s+be\s+an\s+empty\s+string`),
 			},
 		},
 	})
@@ -1041,25 +1082,6 @@ func TestAccTFEOAuthClient_frameworkMigration_defaultOrganization(t *testing.T) 
 	})
 }
 
-// organization = "" is treated as unset, so the provider default is used.
-func TestAccTFEOAuthClient_frameworkMigration_emptyOrganization(t *testing.T) {
-	defaultOrgName, _ := setupDefaultOrganization(t)
-
-	resource.Test(t, resource.TestCase{
-		PreCheck:     func() { testAccTFEOAuthClientPreCheck(t) },
-		CheckDestroy: testAccCheckTFEOAuthClientDestroy,
-		Steps: testAccFrameworkMigrationSteps(t, "tfe_oauth_client", "0.84.0",
-			testAccTFEOAuthClientProviderBlock(defaultOrgName)+fmt.Sprintf(`
-resource "tfe_oauth_client" "foobar" {
-  organization     = ""
-  api_url          = "https://api.github.com"
-  http_url         = "https://github.com"
-  oauth_token      = "%s"
-  service_provider = "github"
-}`, envGithubToken)),
-	})
-}
-
 // name set and organization_scoped changed from its default.
 func TestAccTFEOAuthClient_frameworkMigration_nameAndOrganizationScoped(t *testing.T) {
 	rInt := rand.New(rand.NewSource(time.Now().UnixNano())).Int()
@@ -1145,7 +1167,7 @@ resource "tfe_oauth_client" "foobar" {
   oauth_token      = "token"
   service_provider = "github"
 }`,
-			wantError: `no organization was specified on the resource or provider`,
+			wantError: `No organization was specified on the resource or provider`,
 		},
 	}
 
@@ -1366,4 +1388,116 @@ resource "tfe_oauth_client" "foobar" {
   service_provider = "github"
   organization_scoped = true
 }`, rInt, oAuthToken)
+}
+
+func TestApplyOAuthClientToModel(t *testing.T) {
+	scoped := false
+
+	t.Run("writes what the API returns and keeps the rest", func(t *testing.T) {
+		m := modelTFEOAuthClient{
+			ID:           types.StringValue("oc-123"),
+			Name:         types.StringValue("configured-name"),
+			Key:          types.StringValue("key"),
+			OAuthToken:   types.StringValue("token"),
+			PrivateKey:   types.StringValue("private"),
+			Secret:       types.StringValue("secret"),
+			RSAPublicKey: types.StringValue("public"),
+			AgentPoolID:  types.StringValue("apool-123"),
+			ADOOrgName:   types.StringValue("stale"),
+		}
+		err := applyOAuthClientToModel(&m, &tfe.OAuthClient{
+			ID:                 "oc-123",
+			APIURL:             "https://api.github.com",
+			HTTPURL:            "https://github.com",
+			ServiceProvider:    tfe.ServiceProviderGithub,
+			OrganizationScoped: &scoped,
+			Organization:       &tfe.Organization{Name: "my-org"},
+			OAuthTokens:        []*tfe.OAuthToken{{ID: "ot-1"}},
+		}, "my-company")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Organization.ValueString() != "my-org" || m.APIUrl.ValueString() != "https://api.github.com" || m.HTTPUrl.ValueString() != "https://github.com" {
+			t.Errorf("unexpected API values: %+v", m)
+		}
+		if m.ServiceProvider.ValueString() != "github" || m.OrganizationScoped.IsNull() || m.OrganizationScoped.ValueBool() {
+			t.Errorf("unexpected service provider or organization_scoped: %+v", m)
+		}
+		if m.ADOOrgName.ValueString() != "my-company" || m.OAuthTokenID.ValueString() != "ot-1" {
+			t.Errorf("unexpected computed values: %+v", m)
+		}
+		// Values the API never returns are left alone.
+		if m.Name.ValueString() != "configured-name" || m.Key.ValueString() != "key" || m.OAuthToken.ValueString() != "token" ||
+			m.PrivateKey.ValueString() != "private" || m.Secret.ValueString() != "secret" || m.RSAPublicKey.ValueString() != "public" ||
+			m.AgentPoolID.ValueString() != "apool-123" {
+			t.Errorf("values the API does not return were changed: %+v", m)
+		}
+	})
+
+	t.Run("no token gives an empty token ID, not null", func(t *testing.T) {
+		m := modelTFEOAuthClient{}
+		if err := applyOAuthClientToModel(&m, &tfe.OAuthClient{Organization: &tfe.Organization{Name: "my-org"}}, ""); err != nil {
+			t.Fatal(err)
+		}
+		if m.OAuthTokenID.IsNull() || m.OAuthTokenID.ValueString() != "" || m.ADOOrgName.IsNull() || m.ADOOrgName.ValueString() != "" {
+			t.Errorf("expected empty, non-null token ID and ado_org_name: %+v", m)
+		}
+	})
+
+	t.Run("nil organization_scoped keeps the previous value", func(t *testing.T) {
+		m := modelTFEOAuthClient{OrganizationScoped: types.BoolValue(true)}
+		if err := applyOAuthClientToModel(&m, &tfe.OAuthClient{Organization: &tfe.Organization{Name: "my-org"}}, ""); err != nil {
+			t.Fatal(err)
+		}
+		if !m.OrganizationScoped.ValueBool() {
+			t.Errorf("expected organization_scoped to stay true, got %s", m.OrganizationScoped)
+		}
+	})
+
+	t.Run("more than one token errors", func(t *testing.T) {
+		m := modelTFEOAuthClient{}
+		err := applyOAuthClientToModel(&m, &tfe.OAuthClient{
+			Organization: &tfe.Organization{Name: "my-org"},
+			OAuthTokens:  []*tfe.OAuthToken{{ID: "ot-1"}, {ID: "ot-2"}},
+		}, "")
+		if err == nil {
+			t.Fatal("expected an error for multiple OAuth tokens")
+		}
+	})
+}
+
+// An empty organization is rejected at validation, for both the resource and
+// the data source, before any API call is made.
+func TestTFEOAuthClientEmptyOrganizationRejected(t *testing.T) {
+	config := testOAuthClientConfiguredClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		http.Error(w, "unexpected request", http.StatusBadRequest)
+	}))
+	wantError := regexp.MustCompile(`organization\s+must\s+not\s+be\s+an\s+empty\s+string`)
+
+	resource.Test(t, resource.TestCase{
+		IsUnitTest:               true,
+		ProtoV6ProviderFactories: muxedProvidersWithConfiguredClient(config),
+		Steps: []resource.TestStep{
+			{
+				Config: `
+resource "tfe_oauth_client" "test" {
+  organization     = ""
+  api_url          = "https://api.github.com"
+  http_url         = "https://github.com"
+  oauth_token      = "token"
+  service_provider = "github"
+}`,
+				ExpectError: wantError,
+			},
+			{
+				Config: `
+data "tfe_oauth_client" "test" {
+  organization = ""
+  name         = "my-client"
+}`,
+				ExpectError: wantError,
+			},
+		},
+	})
 }
