@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hashicorp/terraform-plugin-framework/types"
-
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 )
 
@@ -60,7 +58,8 @@ func TestAccTFESSHKeyDataSource_defaultOrganization(t *testing.T) {
 	})
 }
 
-// An empty organization is treated as unset, so the provider default is used.
+// An empty organization is rejected: omit it, or set it to null, to use the
+// provider's default organization.
 func TestAccTFESSHKeyDataSource_emptyOrganization(t *testing.T) {
 	defaultOrgName, rInt := setupDefaultOrganization(t)
 
@@ -69,11 +68,8 @@ func TestAccTFESSHKeyDataSource_emptyOrganization(t *testing.T) {
 		ProtoV6ProviderFactories: muxedProvidersWithDefaultOrganization(defaultOrgName),
 		Steps: []resource.TestStep{
 			{
-				Config: testAccTFESSHKeyDataSourceConfig_emptyOrganization(rInt),
-				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr("data.tfe_ssh_key.foobar", "organization", ""),
-					resource.TestCheckResourceAttrPair("data.tfe_ssh_key.foobar", "id", "tfe_ssh_key.foobar", "id"),
-				),
+				Config:      testAccTFESSHKeyDataSourceConfig_emptyOrganization(rInt),
+				ExpectError: regexp.MustCompile(`organization\s+must\s+not\s+be\s+an\s+empty\s+string`),
 			},
 		},
 	})
@@ -104,7 +100,7 @@ func TestAccTFESSHKeyDataSource_missingOrganization(t *testing.T) {
 data "tfe_ssh_key" "foobar" {
   name = "ssh-key-test"
 }`,
-				ExpectError: regexp.MustCompile(`no organization was specified on the resource or provider`),
+				ExpectError: regexp.MustCompile(`No organization was specified on the resource or provider`),
 			},
 		},
 	})
@@ -127,16 +123,6 @@ func TestAccTFESSHKeyDataSource_frameworkMigration_defaultOrganization(t *testin
 	resource.Test(t, resource.TestCase{
 		PreCheck: func() { testAccPreCheck(t) },
 		Steps:    testAccFrameworkMigrationSteps(t, "terraform_data", "0.84.0", testAccTFESSHKeyDataSourceConfig_migrationDefaultOrganization(defaultOrgName, rInt, "")),
-	})
-}
-
-// An empty organization is treated as unset and must stay "" in state.
-func TestAccTFESSHKeyDataSource_frameworkMigration_emptyOrganization(t *testing.T) {
-	defaultOrgName, rInt := setupDefaultOrganization(t)
-
-	resource.Test(t, resource.TestCase{
-		PreCheck: func() { testAccPreCheck(t) },
-		Steps:    testAccFrameworkMigrationSteps(t, "terraform_data", "0.84.0", testAccTFESSHKeyDataSourceConfig_migrationDefaultOrganization(defaultOrgName, rInt, `organization = ""`)),
 	})
 }
 
@@ -224,30 +210,4 @@ data "tfe_ssh_key" "foobar" {
   name         = "does-not-exist"
   organization = tfe_organization.foobar.id
 }`, rInt)
-}
-
-func TestSSHKeyDataSourceOrganization(t *testing.T) {
-	cases := map[string]struct {
-		configured types.String
-		provider   string
-		want       string
-		wantErr    bool
-	}{
-		"configured wins":              {types.StringValue("cfg"), "prov", "cfg", false},
-		"null uses provider":           {types.StringNull(), "prov", "prov", false},
-		"empty string uses provider":   {types.StringValue(""), "prov", "prov", false},
-		"null and no provider":         {types.StringNull(), "", "", true},
-		"empty string and no provider": {types.StringValue(""), "", "", true},
-	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			got, err := sshKeyDataSourceOrganization(tc.configured, tc.provider)
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("expected error=%v, got %v", tc.wantErr, err)
-			}
-			if got != tc.want {
-				t.Fatalf("expected %q, got %q", tc.want, got)
-			}
-		})
-	}
 }
