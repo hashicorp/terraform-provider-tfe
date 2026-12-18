@@ -297,7 +297,8 @@ func TestAccTFEOAuthClientDataSource_findByIDWithDifferentName(t *testing.T) {
 	})
 }
 
-// An empty organization is treated as unset, so the provider default is used.
+// An empty organization is rejected: omit it, or set it to null, to use the
+// provider's default organization.
 func TestAccTFEOAuthClientDataSource_emptyOrganization(t *testing.T) {
 	defaultOrgName, rInt := setupDefaultOrganization(t)
 	resource.Test(t, resource.TestCase{
@@ -305,11 +306,8 @@ func TestAccTFEOAuthClientDataSource_emptyOrganization(t *testing.T) {
 		ProtoV6ProviderFactories: muxedProvidersWithDefaultOrganization(defaultOrgName),
 		Steps: []resource.TestStep{
 			{
-				Config: testAccTFEOAuthClientDataSourceConfig_emptyOrganization(defaultOrgName, rInt),
-				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttrPair("data.tfe_oauth_client.client", "id", "tfe_oauth_client.test", "id"),
-					resource.TestCheckResourceAttr("data.tfe_oauth_client.client", "organization", ""),
-				),
+				Config:      testAccTFEOAuthClientDataSourceConfig_emptyOrganization(defaultOrgName, rInt),
+				ExpectError: regexp.MustCompile(`organization\s+must\s+not\s+be\s+an\s+empty\s+string`),
 			},
 		},
 	})
@@ -380,21 +378,6 @@ func TestAccTFEOAuthClientDataSource_frameworkMigration_withProject(t *testing.T
 		PreCheck: func() { testAccTFEOAuthClientDataSourcePreCheck(t) },
 		Steps: testAccFrameworkMigrationSteps(t, "terraform_data", "0.84.0",
 			testAccTFEOAuthClientDataSourceConfig_basic(rInt)+testAccTFEOAuthClientDataSourceMigrationPassthrough),
-	})
-}
-
-// organization = "" with the default set in a provider block (the helper has
-// no default-organization option), which must stay "" in state.
-func TestAccTFEOAuthClientDataSource_frameworkMigration_emptyOrganization(t *testing.T) {
-	defaultOrgName, rInt := setupDefaultOrganization(t)
-	resource.Test(t, resource.TestCase{
-		PreCheck: func() { testAccTFEOAuthClientDataSourcePreCheck(t) },
-		Steps: testAccFrameworkMigrationSteps(t, "terraform_data", "0.84.0",
-			fmt.Sprintf(`
-provider "tfe" {
-  organization = "%s"
-}
-`, defaultOrgName)+testAccTFEOAuthClientDataSourceConfig_emptyOrganization(defaultOrgName, rInt)+testAccTFEOAuthClientDataSourceMigrationPassthrough),
 	})
 }
 
@@ -743,32 +726,6 @@ func testReadOAuthClientDataSourceADOOrgName(t *testing.T, config ConfiguredClie
 		t.Fatalf("unexpected error reading ado_org_name: %v", diags)
 	}
 	return adoOrgName
-}
-
-func TestOAuthClientDataSourceOrganization(t *testing.T) {
-	cases := map[string]struct {
-		configured types.String
-		provider   string
-		want       string
-		wantErr    bool
-	}{
-		"configured wins":              {types.StringValue("cfg"), "prov", "cfg", false},
-		"null uses provider":           {types.StringNull(), "prov", "prov", false},
-		"empty string uses provider":   {types.StringValue(""), "prov", "prov", false},
-		"null and no provider":         {types.StringNull(), "", "", true},
-		"empty string and no provider": {types.StringValue(""), "", "", true},
-	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			got, err := oauthClientDataSourceOrganization(tc.configured, tc.provider)
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("expected error=%v, got %v", tc.wantErr, err)
-			}
-			if got != tc.want {
-				t.Fatalf("expected %q, got %q", tc.want, got)
-			}
-		})
-	}
 }
 
 func TestModelFromTFEOAuthClient(t *testing.T) {

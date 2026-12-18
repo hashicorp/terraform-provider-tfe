@@ -171,19 +171,6 @@ func (d *dataSourceTFEOAuthClient) Configure(_ context.Context, req datasource.C
 	d.config = client
 }
 
-// oauthClientDataSourceOrganization returns the configured organization,
-// falling back to the provider's. SDKv2's GetOk treated an empty string as
-// unset, so an empty organization also falls back to the provider's.
-func oauthClientDataSourceOrganization(configured types.String, providerOrganization string) (string, error) {
-	if organization := configured.ValueString(); organization != "" {
-		return organization, nil
-	}
-	if providerOrganization == "" {
-		return "", errMissingOrganization
-	}
-	return providerOrganization, nil
-}
-
 // modelFromTFEOAuthClient builds the state for a found OAuth client. `current`
 // is the configuration: organization is never written by Read, and name keeps
 // its configured value when the API has none, as with SDKv2.
@@ -252,7 +239,7 @@ func (d *dataSourceTFEOAuthClient) Read(ctx context.Context, req datasource.Read
 		}
 	} else {
 		// search by name or service provider within a specific organization instead
-		organization, err := oauthClientDataSourceOrganization(data.Organization, d.config.Organization)
+		organization, err := oauthClientOrganization(data.Organization, d.config.Organization)
 		if err != nil {
 			resp.Diagnostics.AddAttributeError(
 				path.Root("organization"),
