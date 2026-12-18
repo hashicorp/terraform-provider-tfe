@@ -251,13 +251,8 @@ func TestTFEOAuthClientReadADOOrgNameByServiceProvider(t *testing.T) {
 					fmt.Fprint(w, testOAuthClientResponse(serviceProvider, "my-company", list))
 				}))
 
-				res := dataSourceTFEOAuthClient()
-				read := dataSourceTFEOAuthClientRead
 				values := map[string]interface{}{"organization": "my-org"}
 				switch lookup {
-				case "resource":
-					res = resourceTFEOAuthClient()
-					read = resourceTFEOAuthClientRead
 				case "id":
 					values["oauth_client_id"] = "oc-123"
 				case "name":
@@ -265,20 +260,29 @@ func TestTFEOAuthClientReadADOOrgNameByServiceProvider(t *testing.T) {
 				case "service_provider":
 					values["service_provider"] = serviceProvider
 				}
-				d := schema.TestResourceDataRaw(t, res.Schema, values)
-				d.SetId("oc-123")
-				if err := d.Set("ado_org_name", "stale-company"); err != nil {
-					t.Fatal(err)
-				}
-				if err := read(d, config); err != nil {
-					t.Fatal(err)
+
+				var gotName string
+				if lookup == "resource" {
+					d := schema.TestResourceDataRaw(t, resourceTFEOAuthClient().Schema, values)
+					d.SetId("oc-123")
+					if err := d.Set("ado_org_name", "stale-company"); err != nil {
+						t.Fatal(err)
+					}
+					if err := resourceTFEOAuthClientRead(d, config); err != nil {
+						t.Fatal(err)
+					}
+					gotName = d.Get("ado_org_name").(string)
+				} else {
+					// The data source is a framework data source: read it with
+					// the configuration that the lookup uses.
+					gotName = testReadOAuthClientDataSourceADOOrgName(t, config, values)
 				}
 				wantName, wantRequests := "", 1
 				if serviceProvider == "ado_services" {
 					wantName, wantRequests = "my-company", 2
 				}
-				if got := d.Get("ado_org_name").(string); got != wantName {
-					t.Errorf("expected ado_org_name %q, got %q", wantName, got)
+				if gotName != wantName {
+					t.Errorf("expected ado_org_name %q, got %q", wantName, gotName)
 				}
 				mu.Lock()
 				defer mu.Unlock()
