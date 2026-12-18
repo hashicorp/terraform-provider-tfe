@@ -18,6 +18,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
+
+	"github.com/hashicorp/terraform-provider-tfe/internal/provider/validators"
 )
 
 var (
@@ -70,6 +72,9 @@ func (d *dataSourceTFEOAuthClient) Schema(_ context.Context, _ datasource.Schema
 			"organization": schema.StringAttribute{
 				Description: "The name of the organization in which to search.",
 				Optional:    true,
+				Validators: []validator.String{
+					validators.OrganizationNotEmpty(),
+				},
 			},
 			// name, service_provider and oauth_client_id are Optional only, not
 			// Computed, as in SDKv2, even though Read fills them in.
@@ -239,13 +244,9 @@ func (d *dataSourceTFEOAuthClient) Read(ctx context.Context, req datasource.Read
 		}
 	} else {
 		// search by name or service provider within a specific organization instead
-		organization, err := oauthClientOrganization(data.Organization, d.config.Organization)
-		if err != nil {
-			resp.Diagnostics.AddAttributeError(
-				path.Root("organization"),
-				"No organization was specified on the resource or provider",
-				err.Error(),
-			)
+		var organization string
+		resp.Diagnostics.Append(d.config.dataOrDefaultOrganization(ctx, req.Config, &organization)...)
+		if resp.Diagnostics.HasError() {
 			return
 		}
 
