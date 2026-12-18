@@ -139,7 +139,6 @@ func Provider() *schema.Provider {
 			"tfe_variable_set":            dataSourceTFEVariableSet(),
 			"tfe_policy_set":              dataSourceTFEPolicySet(),
 			"tfe_organization_members":    dataSourceTFEOrganizationMembers(),
-			"tfe_github_app_installation": dataSourceTFEGHAInstallation(),
 			// IMPORTANT:
 			// New data sources should be defined in provider_next.go using
 			// the [Plugin Framework](https://developer.hashicorp.com/terraform/plugin/framework).
@@ -164,7 +163,6 @@ func Provider() *schema.Provider {
 			"tfe_project_variable_set":           resourceTFEProjectVariableSet(),
 			"tfe_registry_module":                resourceTFERegistryModule(),
 			"tfe_no_code_module":                 resourceTFENoCodeModule(),
-			"tfe_run_trigger":                    resourceTFERunTrigger(),
 			"tfe_sentinel_policy":                resourceTFESentinelPolicy(),
 			"tfe_team":                           resourceTFETeam(),
 			"tfe_team_access":                    resourceTFETeamAccess(),
