@@ -176,6 +176,7 @@ func (p *frameworkProvider) DataSources(ctx context.Context) []func() datasource
 		NewSCIMSettingsDataSource,
 		NewSCIMTokenDataSource,
 		NewSCIMGroupDataSource,
+		NewOauthClientDataSource,
 	}
 }
 
@@ -223,12 +224,14 @@ func (p *frameworkProvider) Resources(ctx context.Context) []func() resource.Res
 		NewVaultOIDCConfigurationResource,
 		NewHYOKConfigurationResource,
 		NewTagPolicySetResource,
+		NewOAuthClientResource,
 		NewTagPolicySetExclusionResource,
 		NewProjectPolicySetExclusionResource,
 		NewSCIMSettingsResource,
 		NewSCIMTokenResource,
 		NewSCIMGroupMappingResource,
 		NewWorkspaceHYOKEnabledResource,
+		NewRunTriggerResource,
 	}
 }
 

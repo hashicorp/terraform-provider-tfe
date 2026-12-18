@@ -1,140 +1,171 @@
 // Copyright IBM Corp. 2018, 2025
 // SPDX-License-Identifier: MPL-2.0
 
-// NOTE: This is a legacy resource and should be migrated to the Plugin
-// Framework if substantial modifications are planned. See
-// docs/new-resources.md if planning to use this code as boilerplate for
-// a new resource.
-
 package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"log"
 	"regexp"
 
 	tfe "github.com/hashicorp/go-tfe"
 	"github.com/hashicorp/go-tfe/v2/api/models"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
+
+	"github.com/hashicorp/terraform-provider-tfe/internal/provider/validators"
 )
 
-func resourceTFEOAuthClient() *schema.Resource {
-	return &schema.Resource{
+var (
+	_ resource.Resource               = &resourceTFEOAuthClient{}
+	_ resource.ResourceWithConfigure  = &resourceTFEOAuthClient{}
+	_ resource.ResourceWithModifyPlan = &resourceTFEOAuthClient{}
+)
+
+func NewOAuthClientResource() resource.Resource {
+	return &resourceTFEOAuthClient{}
+}
+
+type resourceTFEOAuthClient struct {
+	config ConfiguredClient
+}
+
+type modelTFEOAuthClient struct {
+	ID                 types.String `tfsdk:"id"`
+	Name               types.String `tfsdk:"name"`
+	Organization       types.String `tfsdk:"organization"`
+	APIUrl             types.String `tfsdk:"api_url"`
+	HTTPUrl            types.String `tfsdk:"http_url"`
+	Key                types.String `tfsdk:"key"`
+	OAuthToken         types.String `tfsdk:"oauth_token"`
+	ADOOrgName         types.String `tfsdk:"ado_org_name"`
+	PrivateKey         types.String `tfsdk:"private_key"`
+	Secret             types.String `tfsdk:"secret"`
+	RSAPublicKey       types.String `tfsdk:"rsa_public_key"`
+	ServiceProvider    types.String `tfsdk:"service_provider"`
+	OAuthTokenID       types.String `tfsdk:"oauth_token_id"`
+	AgentPoolID        types.String `tfsdk:"agent_pool_id"`
+	OrganizationScoped types.Bool   `tfsdk:"organization_scoped"`
+}
+
+// Metadata implements resource.Resource
+func (r *resourceTFEOAuthClient) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
+	resp.TypeName = req.ProviderTypeName + "_oauth_client"
+}
+
+// Schema implements resource.Resource
+func (r *resourceTFEOAuthClient) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
+	resp.Schema = schema.Schema{
 		Description: "Manages an OAuth client, which represents the connection between an organization and a VCS provider.",
-
-		Create: resourceTFEOAuthClientCreate,
-		Read:   resourceTFEOAuthClientRead,
-		Delete: resourceTFEOAuthClientDelete,
-		Update: resourceTFEOAuthClientUpdate,
-
-		CustomizeDiff: func(ctx context.Context, diff *schema.ResourceDiff, meta interface{}) error {
-			if err := customizeDiffIfProviderDefaultOrganizationChanged(ctx, diff, meta); err != nil {
-				return err
-			}
-
-			adoOrgName := diff.GetRawConfig().GetAttr("ado_org_name")
-			if adoOrgName.IsKnown() && !adoOrgName.IsNull() && adoOrgName.AsString() == "" {
-				return diff.SetNew("ado_org_name", "")
-			}
-			return nil
-		},
-
-		Schema: map[string]*schema.Schema{
-			"id": {
+		Attributes: map[string]schema.Attribute{
+			"id": schema.StringAttribute{
 				Description: "The ID of the OAuth client.",
-				Type:        schema.TypeString,
 				Computed:    true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
 			},
-
-			"name": {
+			"name": schema.StringAttribute{
 				Description: "Display name for the OAuth Client. Defaults to the `service_provider` if not supplied.",
-				Type:        schema.TypeString,
 				Optional:    true,
-				ForceNew:    true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplace(),
+				},
 			},
-
-			"organization": {
+			"organization": schema.StringAttribute{
 				Description: "Name of the organization. If omitted, organization must be defined in the provider config.",
-				Type:        schema.TypeString,
 				Optional:    true,
 				Computed:    true,
-				ForceNew:    true,
+				Validators: []validator.String{
+					validators.OrganizationNotEmpty(),
+				},
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+					stringplanmodifier.RequiresReplace(),
+				},
 			},
-
-			"api_url": {
+			"api_url": schema.StringAttribute{
 				Description: "The base URL of your VCS provider's API (e.g. https://api.github.com or https://ghe.example.com/api/v3).",
-				Type:        schema.TypeString,
 				Required:    true,
-				ForceNew:    true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplace(),
+				},
 			},
-
-			"http_url": {
+			"http_url": schema.StringAttribute{
 				Description: "The homepage of your VCS provider (e.g. https://github.com or https://ghe.example.com).",
-				Type:        schema.TypeString,
 				Required:    true,
-				ForceNew:    true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplace(),
+				},
 			},
-
-			"key": {
+			"key": schema.StringAttribute{
 				Description: "The OAuth Client key. Can refer to a Consumer Key, Application Key, or another type of client key for the VCS provider.",
-				Type:        schema.TypeString,
-				ForceNew:    true,
-				Sensitive:   true,
 				Optional:    true,
+				Sensitive:   true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplace(),
+				},
 			},
-
-			"oauth_token": {
+			"oauth_token": schema.StringAttribute{
 				Description: "The token string you were given by your VCS provider, e.g. `ghp_xxxxxxxxxxxxxxx` for a GitHub personal access token. For more information on how to generate this token string for your VCS provider, see the [Create an OAuth Client](https://developer.hashicorp.com/terraform/cloud-docs/api-docs/oauth-clients#create-an-oauth-client) documentation.",
-				Type:        schema.TypeString,
 				Optional:    true,
 				Sensitive:   true,
 			},
-
-			"ado_org_name": {
+			"ado_org_name": schema.StringAttribute{
 				Description: "The Azure DevOps organization name for connections using an organization-scoped personal access token. Only valid for `ado_services`. Leave blank when using a globally-scoped personal access token.",
-				Type:        schema.TypeString,
 				Optional:    true,
 				Computed:    true,
-				ValidateFunc: validation.StringMatch(
-					regexp.MustCompile(`^$|^[A-Za-z0-9](?:[A-Za-z0-9-]{0,48}[A-Za-z0-9])?$`),
-					"must be 50 characters or fewer, start and end with a letter or number, and contain only letters, numbers, and hyphens",
-				),
+				Validators: []validator.String{
+					stringvalidator.RegexMatches(
+						regexp.MustCompile(`^$|^[A-Za-z0-9](?:[A-Za-z0-9-]{0,48}[A-Za-z0-9])?$`),
+						"must be 50 characters or fewer, start and end with a letter or number, and contain only letters, numbers, and hyphens",
+					),
+				},
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
 			},
-
-			"private_key": {
+			"private_key": schema.StringAttribute{
 				Description: "The text of the private key associated with your Azure DevOps Server account. Required for `ado_server`.",
-				Type:        schema.TypeString,
-				ForceNew:    true,
-				Sensitive:   true,
 				Optional:    true,
+				Sensitive:   true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplace(),
+				},
 			},
-
-			"secret": {
+			"secret": schema.StringAttribute{
 				Description: "The OAuth Client secret, used for Bitbucket Data Center. This secret is the text of the SSH private key associated with your Bitbucket Data Center Application Link. Required for `bitbucket_data_center`.",
-				Type:        schema.TypeString,
-				ForceNew:    true,
+				Optional:    true,
 				Sensitive:   true,
-				Optional:    true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplace(),
+				},
 			},
-
-			"rsa_public_key": {
+			"rsa_public_key": schema.StringAttribute{
 				Description: "The text of the SSH public key associated with your Bitbucket Data Center Application Link. Required for Bitbucket Data Center in conjunction with the secret. Not used for any other providers.",
-				Type:        schema.TypeString,
-				ForceNew:    true,
 				Optional:    true,
-				// this field is only for BitBucket Data Center, and requires these other
-				RequiredWith: []string{"secret", "key"},
+				Validators: []validator.String{
+					// this field is only for BitBucket Data Center, and requires these other
+					stringvalidator.AlsoRequires(path.MatchRoot("secret"), path.MatchRoot("key")),
+				},
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplace(),
+				},
 			},
-
-			"service_provider": {
+			"service_provider": schema.StringAttribute{
 				Description: "The VCS provider being connected with. Valid options are `ado_server`, `ado_services`, `bitbucket_data_center`, `bitbucket_hosted`, `bitbucket_server`(deprecated), `github`, `github_enterprise`, `gitlab_hosted`, `gitlab_community_edition`, or `gitlab_enterprise_edition`.",
-				Type:        schema.TypeString,
 				Required:    true,
-				ForceNew:    true,
-				ValidateFunc: validation.StringInSlice(
-					[]string{
+				Validators: []validator.String{
+					stringvalidator.OneOf(
 						string(tfe.ServiceProviderAzureDevOpsServer),
 						string(tfe.ServiceProviderAzureDevOpsServices),
 						string(tfe.ServiceProviderBitbucket),
@@ -145,222 +176,400 @@ func resourceTFEOAuthClient() *schema.Resource {
 						string(tfe.ServiceProviderGitlab),
 						string(tfe.ServiceProviderGitlabCE),
 						string(tfe.ServiceProviderGitlabEE),
-					},
-					false,
-				),
+					),
+				},
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplace(),
+				},
 			},
-			"oauth_token_id": {
+			"oauth_token_id": schema.StringAttribute{
 				Description: "The ID of the OAuth token associated with the OAuth client.",
-				Type:        schema.TypeString,
 				Computed:    true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
 			},
-			"agent_pool_id": {
+			// agent_pool_id is never sent on update and never written by read, as
+			// in SDKv2: the configured value is simply kept in state.
+			"agent_pool_id": schema.StringAttribute{
 				Description: "An existing agent pool ID within the organization that has Private VCS support enabled.",
-				Type:        schema.TypeString,
 				Optional:    true,
 				Computed:    true,
 			},
-			"organization_scoped": {
+			"organization_scoped": schema.BoolAttribute{
 				Description: "Whether or not the OAuth client is scoped to all projects and workspaces in the organization. Defaults to `true`.",
-				Type:        schema.TypeBool,
 				Optional:    true,
-				Default:     true,
+				Computed:    true,
+				Default:     booldefault.StaticBool(true),
 			},
 		},
 	}
 }
 
-func resourceTFEOAuthClientCreate(d *schema.ResourceData, meta interface{}) error {
-	config := meta.(ConfiguredClient)
-
-	// Get the organization and provider.
-	organization, err := config.schemaOrDefaultOrganization(d)
-	if err != nil {
-		return err
-	}
-	name := d.Get("name").(string)
-	privateKey := d.Get("private_key").(string)
-	rsaPublicKey := d.Get("rsa_public_key").(string)
-	key := d.Get("key").(string)
-	secret := d.Get("secret").(string)
-	serviceProvider := tfe.ServiceProviderType(d.Get("service_provider").(string))
-	adoOrgName := d.Get("ado_org_name").(string)
-
-	if serviceProvider == tfe.ServiceProviderAzureDevOpsServer && privateKey == "" {
-		return fmt.Errorf("private_key is required for service_provider %s", serviceProvider)
-	}
-	if adoOrgName != "" && serviceProvider != tfe.ServiceProviderAzureDevOpsServices {
-		return fmt.Errorf("ado_org_name is only valid for service_provider %s", tfe.ServiceProviderAzureDevOpsServices)
+// Configure implements resource.ResourceWithConfigure
+func (r *resourceTFEOAuthClient) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
+	// Early exit if provider is unconfigured (i.e. we're only validating config or something)
+	if req.ProviderData == nil {
+		return
 	}
 
-	if adoOrgName != "" {
-		log.Printf("[DEBUG] Create an OAuth client for organization: %s", organization)
-		env, err := config.ClientV2.API.Organizations().ByOrganization_name(organization).OauthClients().Post(ctx, newADOServiceOAuthClientEnvelope(d, true), nil)
-		if err != nil {
-			return fmt.Errorf("Error creating OAuth client for organization %s: %s", organization, err.Error())
-		}
-		if env == nil || env.GetData() == nil || env.GetData().GetId() == nil {
-			return fmt.Errorf("Error creating OAuth client for organization %s: API returned no data", organization)
-		}
-
-		d.SetId(*env.GetData().GetId())
-		return resourceTFEOAuthClientRead(d, meta)
+	client, ok := req.ProviderData.(ConfiguredClient)
+	if !ok {
+		resp.Diagnostics.AddError(
+			"Unexpected resource Configure type",
+			fmt.Sprintf("Expected tfe.ConfiguredClient, got %T. This is a bug in the tfe provider, so please report it on GitHub.", req.ProviderData),
+		)
+		return
 	}
-
-	// Create a new options struct.
-	// The tfe.OAuthClientCreateOptions has omitempty for these values, so if it
-	// is empty, then it will be ignored in the create request
-	options := tfe.OAuthClientCreateOptions{
-		Name:               tfe.String(name),
-		APIURL:             tfe.String(d.Get("api_url").(string)),
-		HTTPURL:            tfe.String(d.Get("http_url").(string)),
-		OAuthToken:         tfe.String(d.Get("oauth_token").(string)),
-		Key:                tfe.String(key),
-		ServiceProvider:    tfe.ServiceProvider(serviceProvider),
-		OrganizationScoped: tfe.Bool(d.Get("organization_scoped").(bool)),
-	}
-
-	if serviceProvider == tfe.ServiceProviderAzureDevOpsServer {
-		options.PrivateKey = tfe.String(privateKey)
-	}
-	if serviceProvider == tfe.ServiceProviderBitbucketServer || serviceProvider == tfe.ServiceProviderBitbucketDataCenter {
-		options.RSAPublicKey = tfe.String(rsaPublicKey)
-		options.Secret = tfe.String(secret)
-	}
-	if serviceProvider == tfe.ServiceProviderBitbucket {
-		options.Secret = tfe.String(secret)
-	}
-	if v, ok := d.GetOk("agent_pool_id"); ok && v.(string) != "" {
-		options.AgentPool = &tfe.AgentPool{ID: *tfe.String(v.(string))}
-	}
-
-	log.Printf("[DEBUG] Create an OAuth client for organization: %s", organization)
-	oc, err := config.Client.OAuthClients.Create(ctx, organization, options)
-	if err != nil {
-		return fmt.Errorf(
-			"Error creating OAuth client for organization %s: %w", organization, err)
-	}
-
-	d.SetId(oc.ID)
-
-	if len(oc.OAuthTokens) > 0 {
-		d.Set("oauth_token_id", oc.OAuthTokens[0].ID)
-	} else {
-		d.Set("oauth_token_id", "")
-	}
-
-	return resourceTFEOAuthClientRead(d, meta)
+	r.config = client
 }
 
-func resourceTFEOAuthClientRead(d *schema.ResourceData, meta interface{}) error {
-	config := meta.(ConfiguredClient)
+// ModifyPlan implements resource.ResourceWithModifyPlan
+func (r *resourceTFEOAuthClient) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	modifyPlanForDefaultOrganizationChange(ctx, r.config.Organization, req.State, req.Config, req.Plan, resp)
+}
 
-	log.Printf("[DEBUG] Read configuration of OAuth client: %s", d.Id())
-	oc, err := config.Client.OAuthClients.Read(ctx, d.Id())
+// oauthClientTokenID returns the ID of the client's single OAuth token, or ""
+// if it has none.
+func oauthClientTokenID(oc *tfe.OAuthClient) (string, error) {
+	switch len(oc.OAuthTokens) {
+	case 0:
+		return "", nil
+	case 1:
+		return oc.OAuthTokens[0].ID, nil
+	default:
+		return "", fmt.Errorf("unexpected number of OAuth tokens: %d", len(oc.OAuthTokens))
+	}
+}
+
+// applyOAuthClientToModel writes what the API returns into the model, as the
+// SDKv2 Read did. It deliberately leaves alone name, key, oauth_token,
+// private_key, secret, rsa_public_key and agent_pool_id, which the API does not
+// return.
+func applyOAuthClientToModel(m *modelTFEOAuthClient, oc *tfe.OAuthClient, adoOrgName string) error {
+	tokenID, err := oauthClientTokenID(oc)
 	if err != nil {
-		if err == tfe.ErrResourceNotFound {
-			log.Printf("[DEBUG] OAuth client %s no longer exists", d.Id())
-			d.SetId("")
-			return nil
-		}
 		return err
 	}
 
-	// Update the config.
-	d.Set("organization", oc.Organization.Name)
-	d.Set("api_url", oc.APIURL)
-	d.Set("http_url", oc.HTTPURL)
-	d.Set("service_provider", string(oc.ServiceProvider))
-	d.Set("organization_scoped", oc.OrganizationScoped)
+	if oc.Organization != nil {
+		m.Organization = types.StringValue(oc.Organization.Name)
+	}
+	m.APIUrl = types.StringValue(oc.APIURL)
+	m.HTTPUrl = types.StringValue(oc.HTTPURL)
+	m.ServiceProvider = types.StringValue(string(oc.ServiceProvider))
+	if oc.OrganizationScoped != nil {
+		m.OrganizationScoped = types.BoolValue(*oc.OrganizationScoped)
+	}
+	m.ADOOrgName = types.StringValue(adoOrgName)
+	m.OAuthTokenID = types.StringValue(tokenID)
+	return nil
+}
+
+// readOAuthClient fetches the OAuth client and, for Azure DevOps Services, its
+// organization name.
+func (r *resourceTFEOAuthClient) readOAuthClient(ctx context.Context, id string) (*tfe.OAuthClient, string, error) {
+	oc, err := r.config.Client.OAuthClients.Read(ctx, id)
+	if err != nil {
+		return nil, "", err
+	}
 
 	var adoOrgName string
 	if oc.ServiceProvider == tfe.ServiceProviderAzureDevOpsServices {
-		adoOrgName, err = readOAuthClientADOOrgName(config, d.Id())
+		adoOrgName, err = readOAuthClientADOOrgName(r.config, id)
 		if err != nil {
-			return err
+			return nil, "", err
 		}
 	}
-	d.Set("ado_org_name", adoOrgName)
+	return oc, adoOrgName, nil
+}
 
-	switch len(oc.OAuthTokens) {
-	case 0:
-		d.Set("oauth_token_id", "")
-	case 1:
-		d.Set("oauth_token_id", oc.OAuthTokens[0].ID)
-	default:
-		return fmt.Errorf("unexpected number of OAuth tokens: %d", len(oc.OAuthTokens))
+// createWithADOOrgName creates the OAuth client through the v2 API, which is
+// needed to send ado_org_name.
+func (r *resourceTFEOAuthClient) createWithADOOrgName(ctx context.Context, organization string, plan modelTFEOAuthClient) (string, error) {
+	tflog.Debug(ctx, "Creating an OAuth client with an Azure DevOps organization name", map[string]any{"organization": organization})
+	env, err := r.config.ClientV2.API.Organizations().ByOrganization_name(organization).OauthClients().Post(ctx, newADOServiceOAuthClientEnvelope(plan, true), nil)
+	if err != nil {
+		return "", fmt.Errorf("Error creating OAuth client for organization %s: %s", organization, err.Error())
+	}
+	if env == nil || env.GetData() == nil || env.GetData().GetId() == nil {
+		return "", fmt.Errorf("Error creating OAuth client for organization %s: API returned no data", organization)
+	}
+	return *env.GetData().GetId(), nil
+}
+
+// createLegacy creates the OAuth client through the v1 API. It returns the new
+// client's ID and the ID of its OAuth token, if any.
+func (r *resourceTFEOAuthClient) createLegacy(ctx context.Context, organization string, serviceProvider tfe.ServiceProviderType, plan modelTFEOAuthClient) (string, string, error) {
+	// The tfe.OAuthClientCreateOptions has omitempty for these values, so if it
+	// is empty, then it will be ignored in the create request
+	options := tfe.OAuthClientCreateOptions{
+		Name:               tfe.String(plan.Name.ValueString()),
+		APIURL:             tfe.String(plan.APIUrl.ValueString()),
+		HTTPURL:            tfe.String(plan.HTTPUrl.ValueString()),
+		OAuthToken:         tfe.String(plan.OAuthToken.ValueString()),
+		Key:                tfe.String(plan.Key.ValueString()),
+		ServiceProvider:    tfe.ServiceProvider(serviceProvider),
+		OrganizationScoped: tfe.Bool(plan.OrganizationScoped.ValueBool()),
 	}
 
+	if serviceProvider == tfe.ServiceProviderAzureDevOpsServer {
+		options.PrivateKey = tfe.String(plan.PrivateKey.ValueString())
+	}
+	if serviceProvider == tfe.ServiceProviderBitbucketServer || serviceProvider == tfe.ServiceProviderBitbucketDataCenter {
+		options.RSAPublicKey = tfe.String(plan.RSAPublicKey.ValueString())
+		options.Secret = tfe.String(plan.Secret.ValueString())
+	}
+	if serviceProvider == tfe.ServiceProviderBitbucket {
+		options.Secret = tfe.String(plan.Secret.ValueString())
+	}
+	if agentPoolID := plan.AgentPoolID.ValueString(); agentPoolID != "" {
+		options.AgentPool = &tfe.AgentPool{ID: agentPoolID}
+	}
+
+	tflog.Debug(ctx, "Creating an OAuth client", map[string]any{"organization": organization})
+	oc, err := r.config.Client.OAuthClients.Create(ctx, organization, options)
+	if err != nil {
+		return "", "", fmt.Errorf("Error creating OAuth client for organization %s: %w", organization, err)
+	}
+
+	var tokenID string
+	if len(oc.OAuthTokens) > 0 {
+		tokenID = oc.OAuthTokens[0].ID
+	}
+	return oc.ID, tokenID, nil
+}
+
+// resolveUnknownComputed fills in computed values that are still unknown in
+// the model from the API. With the plan modifiers none should be, so this is a
+// safeguard.
+func (r *resourceTFEOAuthClient) resolveUnknownComputed(ctx context.Context, id string, m *modelTFEOAuthClient) error {
+	if !m.Organization.IsUnknown() && !m.ADOOrgName.IsUnknown() && !m.OAuthTokenID.IsUnknown() {
+		return nil
+	}
+
+	oc, adoOrgName, err := r.readOAuthClient(ctx, id)
+	if err != nil {
+		return err
+	}
+	tokenID, err := oauthClientTokenID(oc)
+	if err != nil {
+		return err
+	}
+	if m.Organization.IsUnknown() && oc.Organization != nil {
+		m.Organization = types.StringValue(oc.Organization.Name)
+	}
+	if m.ADOOrgName.IsUnknown() {
+		m.ADOOrgName = types.StringValue(adoOrgName)
+	}
+	if m.OAuthTokenID.IsUnknown() {
+		m.OAuthTokenID = types.StringValue(tokenID)
+	}
 	return nil
 }
 
-func resourceTFEOAuthClientDelete(d *schema.ResourceData, meta interface{}) error {
-	config := meta.(ConfiguredClient)
-
-	log.Printf("[DEBUG] Delete OAuth client: %s", d.Id())
-	err := config.Client.OAuthClients.Delete(ctx, d.Id())
-	if err != nil {
-		if err == tfe.ErrResourceNotFound {
-			return nil
-		}
-		return fmt.Errorf("Error deleting OAuth client %s: %w", d.Id(), err)
+// Create implements resource.Resource
+func (r *resourceTFEOAuthClient) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	var plan modelTFEOAuthClient
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
 	}
 
-	return nil
+	// Get the organization and provider.
+	var organization string
+	resp.Diagnostics.Append(r.config.dataOrDefaultOrganization(ctx, req.Plan, &organization)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	serviceProvider := tfe.ServiceProviderType(plan.ServiceProvider.ValueString())
+	privateKey := plan.PrivateKey.ValueString()
+	adoOrgName := plan.ADOOrgName.ValueString()
+
+	if serviceProvider == tfe.ServiceProviderAzureDevOpsServer && privateKey == "" {
+		resp.Diagnostics.AddError("Error creating OAuth client", fmt.Sprintf("private_key is required for service_provider %s", serviceProvider))
+		return
+	}
+	if adoOrgName != "" && serviceProvider != tfe.ServiceProviderAzureDevOpsServices {
+		resp.Diagnostics.AddError("Error creating OAuth client", fmt.Sprintf("ado_org_name is only valid for service_provider %s", tfe.ServiceProviderAzureDevOpsServices))
+		return
+	}
+
+	var id, tokenID string
+	var err error
+	if adoOrgName != "" {
+		id, err = r.createWithADOOrgName(ctx, organization, plan)
+	} else {
+		id, tokenID, err = r.createLegacy(ctx, organization, serviceProvider, plan)
+	}
+	if err != nil {
+		resp.Diagnostics.AddError("Error creating OAuth client", err.Error())
+		return
+	}
+
+	// Save the client in state right away, as SDKv2 did with SetId, so that it is
+	// tracked (tainted) if reading it back fails. Values the API owns are
+	// resolved from the plan and the create response first, and refined below.
+	organizationUnknown := plan.Organization.IsUnknown()
+	adoOrgNameUnknown := plan.ADOOrgName.IsUnknown()
+
+	state := plan
+	state.ID = types.StringValue(id)
+	state.OAuthTokenID = types.StringValue(tokenID)
+	if state.AgentPoolID.IsUnknown() {
+		state.AgentPoolID = types.StringNull()
+	}
+	if organizationUnknown {
+		state.Organization = types.StringValue(organization)
+	}
+	if adoOrgNameUnknown {
+		state.ADOOrgName = types.StringValue("")
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	oc, readADOOrgName, err := r.readOAuthClient(ctx, id)
+	if err != nil {
+		resp.Diagnostics.AddError("Error reading OAuth client", err.Error())
+		return
+	}
+	readTokenID, err := oauthClientTokenID(oc)
+	if err != nil {
+		resp.Diagnostics.AddError("Error reading OAuth client", err.Error())
+		return
+	}
+
+	// Only values that were unknown in the plan may differ from it.
+	if organizationUnknown && oc.Organization != nil {
+		state.Organization = types.StringValue(oc.Organization.Name)
+	}
+	if adoOrgNameUnknown {
+		state.ADOOrgName = types.StringValue(readADOOrgName)
+	}
+	state.OAuthTokenID = types.StringValue(readTokenID)
+	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
-func resourceTFEOAuthClientUpdate(d *schema.ResourceData, meta interface{}) error {
-	config := meta.(ConfiguredClient)
+// Read implements resource.Resource
+func (r *resourceTFEOAuthClient) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	var state modelTFEOAuthClient
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 
-	configuredADOOrgName, adoOrgNameConfigured := adoOrgNameFromConfig(d)
-	serviceProvider := tfe.ServiceProviderType(d.Get("service_provider").(string))
-	if d.HasChange("ado_org_name") ||
-		(serviceProvider == tfe.ServiceProviderAzureDevOpsServices && adoOrgNameConfigured && configuredADOOrgName == "") {
-		adoOrgName := d.Get("ado_org_name").(string)
-		if adoOrgNameConfigured {
-			adoOrgName = configuredADOOrgName
+	id := state.ID.ValueString()
+	tflog.Debug(ctx, "Reading OAuth client", map[string]any{"id": id})
+	oc, adoOrgName, err := r.readOAuthClient(ctx, id)
+	if err != nil {
+		if errors.Is(err, tfe.ErrResourceNotFound) {
+			tflog.Debug(ctx, "OAuth client no longer exists", map[string]any{"id": id})
+			resp.State.RemoveResource(ctx)
+			return
 		}
-		if adoOrgName != "" && serviceProvider != tfe.ServiceProviderAzureDevOpsServices {
-			return fmt.Errorf("ado_org_name is only valid for service_provider %s", tfe.ServiceProviderAzureDevOpsServices)
+		resp.Diagnostics.AddError("Error reading OAuth client", err.Error())
+		return
+	}
+
+	if err := applyOAuthClientToModel(&state, oc, adoOrgName); err != nil {
+		resp.Diagnostics.AddError("Error reading OAuth client", err.Error())
+		return
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
+}
+
+// Update implements resource.Resource
+func (r *resourceTFEOAuthClient) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	var plan, state modelTFEOAuthClient
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	plan.ID = state.ID
+	id := state.ID.ValueString()
+
+	var configuredADOOrgName types.String
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("ado_org_name"), &configuredADOOrgName)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	adoOrgNameConfiguredEmpty := !configuredADOOrgName.IsNull() && !configuredADOOrgName.IsUnknown() && configuredADOOrgName.ValueString() == ""
+
+	serviceProvider := tfe.ServiceProviderType(plan.ServiceProvider.ValueString())
+	if !plan.ADOOrgName.Equal(state.ADOOrgName) ||
+		(serviceProvider == tfe.ServiceProviderAzureDevOpsServices && adoOrgNameConfiguredEmpty) {
+		if plan.ADOOrgName.ValueString() != "" && serviceProvider != tfe.ServiceProviderAzureDevOpsServices {
+			resp.Diagnostics.AddError("Error updating OAuth client", fmt.Sprintf("ado_org_name is only valid for service_provider %s", tfe.ServiceProviderAzureDevOpsServices))
+			return
 		}
 
-		log.Printf("[DEBUG] Update OAuth client %s", d.Id())
-		_, err := config.ClientV2.API.OauthClients().ByOauth_client_id(d.Id()).Patch(ctx, newADOServiceOAuthClientEnvelope(d, false), nil)
+		tflog.Debug(ctx, "Updating an OAuth client with an Azure DevOps organization name", map[string]any{"id": id})
+		_, err := r.config.ClientV2.API.OauthClients().ByOauth_client_id(id).Patch(ctx, newADOServiceOAuthClientEnvelope(plan, false), nil)
 		if err != nil {
-			return fmt.Errorf("Error updating OAuth client %s: %s", d.Id(), err.Error())
+			resp.Diagnostics.AddError("Error updating OAuth client", fmt.Sprintf("Error updating OAuth client %s: %s", id, err.Error()))
+			return
 		}
-		return resourceTFEOAuthClientRead(d, meta)
+	} else {
+		options := tfe.OAuthClientUpdateOptions{
+			OrganizationScoped: tfe.Bool(plan.OrganizationScoped.ValueBool()),
+			OAuthToken:         tfe.String(plan.OAuthToken.ValueString()),
+		}
+
+		tflog.Debug(ctx, "Updating an OAuth client", map[string]any{"id": id})
+		if _, err := r.config.Client.OAuthClients.Update(ctx, id, options); err != nil {
+			resp.Diagnostics.AddError("Error updating OAuth client", fmt.Sprintf("Error updating OAuth client %s: %s", id, err))
+			return
+		}
 	}
 
-	// Create a new options struct.
-	options := tfe.OAuthClientUpdateOptions{
-		OrganizationScoped: tfe.Bool(d.Get("organization_scoped").(bool)),
-		OAuthToken:         tfe.String(d.Get("oauth_token").(string)),
+	// agent_pool_id is never sent, so it keeps its previous value when not
+	// configured (SDKv2 behavior).
+	if plan.AgentPoolID.IsUnknown() {
+		plan.AgentPoolID = state.AgentPoolID
 	}
 
-	log.Printf("[DEBUG] Update OAuth client %s", d.Id())
-	_, err := config.Client.OAuthClients.Update(ctx, d.Id(), options)
-	if err != nil {
-		return fmt.Errorf("Error updating OAuth client %s: %w", d.Id(), err)
+	if err := r.resolveUnknownComputed(ctx, id, &plan); err != nil {
+		resp.Diagnostics.AddError("Error reading OAuth client", err.Error())
+		return
 	}
 
-	return resourceTFEOAuthClientRead(d, meta)
+	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
-func newADOServiceOAuthClientEnvelope(d *schema.ResourceData, create bool) models.OauthClientsEnvelopeable {
+// Delete implements resource.Resource
+func (r *resourceTFEOAuthClient) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	var state modelTFEOAuthClient
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	id := state.ID.ValueString()
+	tflog.Debug(ctx, "Deleting OAuth client", map[string]any{"id": id})
+	if err := r.config.Client.OAuthClients.Delete(ctx, id); err != nil {
+		if errors.Is(err, tfe.ErrResourceNotFound) {
+			return
+		}
+		resp.Diagnostics.AddError("Error deleting OAuth client", fmt.Sprintf("Error deleting OAuth client %s: %s", id, err))
+	}
+}
+
+// newADOServiceOAuthClientEnvelope builds the v2 request body. For an update,
+// an empty ado_org_name is sent as null to clear it.
+func newADOServiceOAuthClientEnvelope(m modelTFEOAuthClient, create bool) models.OauthClientsEnvelopeable {
 	attrs := models.NewOauthClients_attributes()
-	adoOrgName := d.Get("ado_org_name").(string)
-	if configuredADOOrgName, configured := adoOrgNameFromConfig(d); !create && configured {
-		adoOrgName = configuredADOOrgName
-	}
+	adoOrgName := m.ADOOrgName.ValueString()
 	if adoOrgName != "" {
 		attrs.SetAdoOrgName(&adoOrgName)
 	} else if !create {
 		attrs.GetAdditionalData()["ado-org-name"] = nil
 	}
-	attrs.SetOrganizationScoped(ptr(d.Get("organization_scoped").(bool)))
+	attrs.SetOrganizationScoped(ptr(m.OrganizationScoped.ValueBool()))
 	// Omit the write-only token when it is unavailable, such as after import.
-	if oauthToken := d.Get("oauth_token").(string); oauthToken != "" {
+	if oauthToken := m.OAuthToken.ValueString(); oauthToken != "" {
 		attrs.GetAdditionalData()["oauth-token-string"] = oauthToken
 	}
 
@@ -370,9 +579,9 @@ func newADOServiceOAuthClientEnvelope(d *schema.ResourceData, create bool) model
 	client.SetAttributes(attrs)
 
 	if create {
-		setADOServiceOAuthClientCreateFields(d, attrs, client)
+		setADOServiceOAuthClientCreateFields(m, attrs, client)
 	} else {
-		client.SetId(ptr(d.Id()))
+		client.SetId(ptr(m.ID.ValueString()))
 	}
 
 	envelope := models.NewOauthClientsEnvelope()
@@ -380,26 +589,14 @@ func newADOServiceOAuthClientEnvelope(d *schema.ResourceData, create bool) model
 	return envelope
 }
 
-func adoOrgNameFromConfig(d *schema.ResourceData) (string, bool) {
-	config := d.GetRawConfig()
-	if !config.IsKnown() || config.IsNull() {
-		return "", false
-	}
-	value := config.GetAttr("ado_org_name")
-	if !value.IsKnown() || value.IsNull() {
-		return "", false
-	}
-	return value.AsString(), true
-}
+func setADOServiceOAuthClientCreateFields(m modelTFEOAuthClient, attrs models.OauthClients_attributesable, client models.OauthClientsable) {
+	attrs.SetName(ptr(m.Name.ValueString()))
+	attrs.SetApiUrl(ptr(m.APIUrl.ValueString()))
+	attrs.SetHttpUrl(ptr(m.HTTPUrl.ValueString()))
+	attrs.SetKey(ptr(m.Key.ValueString()))
+	attrs.SetServiceProvider(ptr(m.ServiceProvider.ValueString()))
 
-func setADOServiceOAuthClientCreateFields(d *schema.ResourceData, attrs models.OauthClients_attributesable, client models.OauthClientsable) {
-	attrs.SetName(ptr(d.Get("name").(string)))
-	attrs.SetApiUrl(ptr(d.Get("api_url").(string)))
-	attrs.SetHttpUrl(ptr(d.Get("http_url").(string)))
-	attrs.SetKey(ptr(d.Get("key").(string)))
-	attrs.SetServiceProvider(ptr(d.Get("service_provider").(string)))
-
-	if agentPoolID := d.Get("agent_pool_id").(string); agentPoolID != "" {
+	if agentPoolID := m.AgentPoolID.ValueString(); agentPoolID != "" {
 		agentPoolData := models.NewAgentPoolsHasOne_data()
 		agentPoolData.SetId(&agentPoolID)
 		agentPoolType := models.AGENTPOOLS_AGENTPOOLSIDENTIFIER_TYPE

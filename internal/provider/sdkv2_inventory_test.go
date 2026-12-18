@@ -26,7 +26,6 @@ var (
 		"tfe_agent_pool_excluded_workspaces",
 		"tfe_agent_token",
 		"tfe_no_code_module",
-		"tfe_oauth_client",
 		"tfe_organization",
 		"tfe_organization_membership",
 		"tfe_organization_module_sharing",
@@ -37,7 +36,6 @@ var (
 		"tfe_project_policy_set",
 		"tfe_project_variable_set",
 		"tfe_registry_module",
-		"tfe_run_trigger",
 		"tfe_sentinel_policy",
 		"tfe_team",
 		"tfe_team_access",
@@ -57,7 +55,6 @@ var (
 	sdkv2DataSources = []string{
 		"tfe_agent_pool",
 		"tfe_github_app_installation",
-		"tfe_oauth_client",
 		"tfe_organization",
 		"tfe_organization_members",
 		"tfe_organization_membership",
