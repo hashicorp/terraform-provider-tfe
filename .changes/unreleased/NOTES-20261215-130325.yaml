@@ -1,7 +1,7 @@
 kind: NOTES
-body: Migrated to the plugin framework. No changes in behavior are expected.
+body: Migrated to the plugin framework. An empty `organization` is now rejected at validation; omit it, or set it to null, to use the provider's default organization.
 time: 2026-12-15T13:03:25.000000-05:00
 custom:
-    Issue: ""
+    Issue: "2318"
     Resources: d/tfe_ssh_key
     User: hwatkins05-hashicorp
