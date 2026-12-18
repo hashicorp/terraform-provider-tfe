@@ -176,6 +176,7 @@ func (p *frameworkProvider) DataSources(ctx context.Context) []func() datasource
 		NewSCIMSettingsDataSource,
 		NewSCIMTokenDataSource,
 		NewSCIMGroupDataSource,
+		NewSSHKeyDataSource,
 	}
 }
 
@@ -229,6 +230,7 @@ func (p *frameworkProvider) Resources(ctx context.Context) []func() resource.Res
 		NewSCIMTokenResource,
 		NewSCIMGroupMappingResource,
 		NewWorkspaceHYOKEnabledResource,
+		NewRunTriggerResource,
 	}
 }
 
