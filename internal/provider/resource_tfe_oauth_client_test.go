@@ -1006,6 +1006,104 @@ func TestAccTFEOAuthClient_bitbucketHosted(t *testing.T) {
 	})
 }
 
+// Migration tests. The pinned release is the last one where tfe_oauth_client is
+// SDKv2. Each test is a meaningfully different configuration.
+
+// Basic GitHub client, then an in-place update after the migration to exercise
+// the framework Update.
+func TestAccTFEOAuthClient_frameworkMigration(t *testing.T) {
+	rInt := rand.New(rand.NewSource(time.Now().UnixNano())).Int()
+
+	steps := testAccFrameworkMigrationSteps(t, "tfe_oauth_client", "0.84.0", testAccTFEOAuthClient_basic(rInt))
+	steps = append(steps, resource.TestStep{
+		ProtoV6ProviderFactories: testAccMuxedProviders,
+		Config:                   testAccTFEOAuthClient_organizationScoped(rInt, "", false),
+		Check:                    resource.TestCheckResourceAttr("tfe_oauth_client.foobar", "organization_scoped", "false"),
+	})
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:     func() { testAccTFEOAuthClientPreCheck(t) },
+		CheckDestroy: testAccCheckTFEOAuthClientDestroy,
+		Steps:        steps,
+	})
+}
+
+// organization comes from a provider block (the helper has no default
+// organization option), and the optional arguments with defaults are left out.
+func TestAccTFEOAuthClient_frameworkMigration_defaultOrganization(t *testing.T) {
+	defaultOrgName, _ := setupDefaultOrganization(t)
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:     func() { testAccTFEOAuthClientPreCheck(t) },
+		CheckDestroy: testAccCheckTFEOAuthClientDestroy,
+		Steps: testAccFrameworkMigrationSteps(t, "tfe_oauth_client", "0.84.0",
+			testAccTFEOAuthClientProviderBlock(defaultOrgName)+testAccTFEOAuthClient_defaultOrganization()),
+	})
+}
+
+// organization = "" is treated as unset, so the provider default is used.
+func TestAccTFEOAuthClient_frameworkMigration_emptyOrganization(t *testing.T) {
+	defaultOrgName, _ := setupDefaultOrganization(t)
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:     func() { testAccTFEOAuthClientPreCheck(t) },
+		CheckDestroy: testAccCheckTFEOAuthClientDestroy,
+		Steps: testAccFrameworkMigrationSteps(t, "tfe_oauth_client", "0.84.0",
+			testAccTFEOAuthClientProviderBlock(defaultOrgName)+fmt.Sprintf(`
+resource "tfe_oauth_client" "foobar" {
+  organization     = ""
+  api_url          = "https://api.github.com"
+  http_url         = "https://github.com"
+  oauth_token      = "%s"
+  service_provider = "github"
+}`, envGithubToken)),
+	})
+}
+
+// name set and organization_scoped changed from its default.
+func TestAccTFEOAuthClient_frameworkMigration_nameAndOrganizationScoped(t *testing.T) {
+	rInt := rand.New(rand.NewSource(time.Now().UnixNano())).Int()
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:     func() { testAccTFEOAuthClientPreCheck(t) },
+		CheckDestroy: testAccCheckTFEOAuthClientDestroy,
+		Steps: testAccFrameworkMigrationSteps(t, "tfe_oauth_client", "0.84.0",
+			testAccTFEOAuthClient_organizationScoped(rInt, "name = \"migration-test\"", false)),
+	})
+}
+
+// ado_org_name = "" on a provider that is not Azure DevOps Services: state must
+// hold "" and the plan must stay empty.
+func TestAccTFEOAuthClient_frameworkMigration_emptyADOOrgName(t *testing.T) {
+	rInt := rand.New(rand.NewSource(time.Now().UnixNano())).Int()
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:     func() { testAccTFEOAuthClientPreCheck(t) },
+		CheckDestroy: testAccCheckTFEOAuthClientDestroy,
+		Steps: testAccFrameworkMigrationSteps(t, "tfe_oauth_client", "0.84.0",
+			testAccTFEOAuthClient_organizationScoped(rInt, `ado_org_name = ""`, true)),
+	})
+}
+
+// Sensitive key, secret and rsa_public_key, which Read never writes.
+func TestAccTFEOAuthClient_frameworkMigration_bitbucketDataCenter(t *testing.T) {
+	rInt := rand.New(rand.NewSource(time.Now().UnixNano())).Int()
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:     func() { testAccPreCheck(t) },
+		CheckDestroy: testAccCheckTFEOAuthClientDestroy,
+		Steps:        testAccFrameworkMigrationSteps(t, "tfe_oauth_client", "0.84.0", testAccTFEOAuthClient_rsaKeys(rInt)),
+	})
+}
+
+func testAccTFEOAuthClientProviderBlock(organization string) string {
+	return fmt.Sprintf(`
+provider "tfe" {
+  organization = "%s"
+}
+`, organization)
+}
+
 // Validation and apply-time errors that need no VCS provider connection.
 func TestAccTFEOAuthClient_errors(t *testing.T) {
 	cases := map[string]struct {
