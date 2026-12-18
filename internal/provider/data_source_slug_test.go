@@ -59,7 +59,7 @@ func TestAccTFEVersionFiles_pathNotDirectory(t *testing.T) {
 		Steps: []resource.TestStep{
 			{
 				Config:      testAccTFEVersionFilesConfig_basic(testFixtureVersionFiles + "/sentinel.hcl"),
-				ExpectError: regexp.MustCompile(`the path is not a directory`),
+				ExpectError: regexp.MustCompile(`the path is not a\s+directory`),
 			},
 		},
 	})
