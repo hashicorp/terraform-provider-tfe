@@ -40,7 +40,12 @@ and this repository's history.
 1. **Configuration must not change.** Breaking changes are only allowed in a
    major release. If a faithful migration is not possible, stop and raise it
    with the team, providing clearly outlined migration blockers instead of
-   changing behavior.
+   changing behavior. The one exception: don't imitate SDKv2 behavior
+   the framework can't represent natively (for example, storing a value that
+   differs from the configuration); instead, reject that configuration at
+   validation with an error that says what to write instead, list it under
+   a new Behavior Changes section in the PR body, and describe it in the
+   changelog entry.
 2. **Tests first.** Make sure the SDKv2 implementation is well tested, and
    write the migration tests before writing framework code.
 3. **Nested blocks stay blocks.** Use `ListNestedBlock` / `SetNestedBlock`,
@@ -321,6 +326,7 @@ manually.
 | Custom `Importer` | `ImportState`; accept every ID format the SDKv2 version accepted |
 | d.SetId followed by more API calls, Update, or Read | Follow the SDKv2 Create step for step. Where it called d.SetId, save state: the plan, the ID, and anything it set from the create response. Then make the same calls in the same order. Saving first keeps the resource in state (tainted) if a later step fails, as with SDKv2 |
 | Retry loop using SDK package | SDK retry package is independent of migration, continued use is accepted |
+| `organization = ""` (SDKv2 used the provider default) | Use `dataOrDefaultOrganization` and a validator: "organization must not be an empty string. Omit it, or set it to null, to use the provider's default organization." Applies to resources and data sources |
 
 ### Null and zero values
 
