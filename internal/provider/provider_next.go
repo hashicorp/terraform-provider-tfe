@@ -224,6 +224,7 @@ func (p *frameworkProvider) Resources(ctx context.Context) []func() resource.Res
 		NewVaultOIDCConfigurationResource,
 		NewHYOKConfigurationResource,
 		NewTagPolicySetResource,
+		NewOAuthClientResource,
 		NewTagPolicySetExclusionResource,
 		NewProjectPolicySetExclusionResource,
 		NewSCIMSettingsResource,

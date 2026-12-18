@@ -26,7 +26,6 @@ var (
 		"tfe_agent_pool_excluded_workspaces",
 		"tfe_agent_token",
 		"tfe_no_code_module",
-		"tfe_oauth_client",
 		"tfe_organization",
 		"tfe_organization_membership",
 		"tfe_organization_module_sharing",
