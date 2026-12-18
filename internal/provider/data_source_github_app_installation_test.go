@@ -89,7 +89,7 @@ func TestAccTFEGHAInstallationDataSource_nameAndInstallationIDMismatch(t *testin
 
 func TestAccTFEGHAInstallationDataSource_notFound(t *testing.T) {
 	resource.Test(t, resource.TestCase{
-		PreCheck:                 func() { testAccPreCheck(t) },
+		PreCheck:                 func() { testAccTFEGHAInstallationDataSourcePreCheck(t) },
 		ProtoV6ProviderFactories: testAccMuxedProviders,
 		Steps: []resource.TestStep{
 			{
@@ -110,7 +110,7 @@ func TestAccTFEGHAInstallationDataSource_noArguments(t *testing.T) {
 				Config: `
 data "tfe_github_app_installation" "gha_installation" {
 }`,
-				ExpectError: regexp.MustCompile(`one of .*must be specified`),
+				ExpectError: regexp.MustCompile(`At least one of these attributes\s+must be configured`),
 			},
 		},
 	})

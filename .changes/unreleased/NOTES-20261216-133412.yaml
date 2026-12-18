@@ -2,6 +2,6 @@ kind: NOTES
 body: Migrated to the plugin framework. No changes in behavior are expected.
 time: 2026-12-16T13:34:12.000000-05:00
 custom:
-    Issue: ""
+    Issue: "2319"
     Resources: d/tfe_github_app_installation
     User: hwatkins05-hashicorp
