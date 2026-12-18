@@ -10,9 +10,11 @@ import (
 	"github.com/hashicorp/go-tfe/v2/api/organizations"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
+
+	"github.com/hashicorp/terraform-provider-tfe/internal/provider/validators"
 )
 
 var (
@@ -57,6 +59,9 @@ func (d *dataSourceTFESSHKey) Schema(_ context.Context, _ datasource.SchemaReque
 			"organization": schema.StringAttribute{
 				Description: "Name of the organization. If omitted, organization must be defined in the provider config.",
 				Optional:    true,
+				Validators: []validator.String{
+					validators.OrganizationNotEmpty(),
+				},
 			},
 		},
 	}
@@ -79,19 +84,6 @@ func (d *dataSourceTFESSHKey) Configure(_ context.Context, req datasource.Config
 	d.config = client
 }
 
-// sshKeyDataSourceOrganization returns the configured organization, falling
-// back to the provider's. SDKv2's GetOk treated an empty string as unset, so an
-// empty organization also falls back to the provider's.
-func sshKeyDataSourceOrganization(configured types.String, providerOrganization string) (string, error) {
-	if organization := configured.ValueString(); organization != "" {
-		return organization, nil
-	}
-	if providerOrganization == "" {
-		return "", errMissingOrganization
-	}
-	return providerOrganization, nil
-}
-
 // Read implements datasource.DataSource
 func (d *dataSourceTFESSHKey) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
 	var data modelTFESSHKeyDataSource
@@ -102,13 +94,9 @@ func (d *dataSourceTFESSHKey) Read(ctx context.Context, req datasource.ReadReque
 
 	name := data.Name.ValueString()
 
-	organization, err := sshKeyDataSourceOrganization(data.Organization, d.config.Organization)
-	if err != nil {
-		resp.Diagnostics.AddAttributeError(
-			path.Root("organization"),
-			"No organization was specified on the resource or provider",
-			err.Error(),
-		)
+	var organization string
+	resp.Diagnostics.Append(d.config.dataOrDefaultOrganization(ctx, req.Config, &organization)...)
+	if resp.Diagnostics.HasError() {
 		return
 	}
 
