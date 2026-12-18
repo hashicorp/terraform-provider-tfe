@@ -176,6 +176,7 @@ func (p *frameworkProvider) DataSources(ctx context.Context) []func() datasource
 		NewSCIMSettingsDataSource,
 		NewSCIMTokenDataSource,
 		NewSCIMGroupDataSource,
+		NewOauthClientDataSource,
 	}
 }
 

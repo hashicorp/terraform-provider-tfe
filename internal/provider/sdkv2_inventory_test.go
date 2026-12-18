@@ -56,7 +56,6 @@ var (
 	sdkv2DataSources = []string{
 		"tfe_agent_pool",
 		"tfe_github_app_installation",
-		"tfe_oauth_client",
 		"tfe_organization",
 		"tfe_organization_members",
 		"tfe_organization_membership",
