@@ -5,7 +5,11 @@ package provider
 
 import (
 	"context"
+	cryptorand "crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"math/rand"
 	"net/http"
@@ -696,6 +700,7 @@ func TestAccTFEOAuthClientWithOrganizationScoped_basic(t *testing.T) {
 func TestAccTFEOAuthClient_rsaKeys(t *testing.T) {
 	oc := &tfe.OAuthClient{}
 	rInt := rand.New(rand.NewSource(time.Now().UnixNano())).Int()
+	privateKey, publicKey := testAccOAuthClientRSAKeys(t)
 
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheck(t) },
@@ -703,7 +708,7 @@ func TestAccTFEOAuthClient_rsaKeys(t *testing.T) {
 		CheckDestroy:             testAccCheckTFEOAuthClientDestroy,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccTFEOAuthClient_rsaKeys(rInt),
+				Config: testAccTFEOAuthClient_rsaKeys(rInt, privateKey, publicKey),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckTFEOAuthClientExists("tfe_oauth_client.foobar", oc),
 					testAccCheckTFEOAuthClientAttributes(oc),
@@ -715,8 +720,8 @@ func TestAccTFEOAuthClient_rsaKeys(t *testing.T) {
 						"tfe_oauth_client.foobar", "service_provider", "bitbucket_data_center"),
 					resource.TestCheckResourceAttr(
 						"tfe_oauth_client.foobar", "key", "1e4843e138b0d44911a50d15e0f7cee4"),
-					resource.TestCheckResourceAttr(
-						"tfe_oauth_client.foobar", "rsa_public_key", "-----BEGIN PUBLIC KEY-----\nVGm9w0J8t6gWe745gW6E9NHJGiDKehh58bAtjO0wPvFg5l8Ea9s+PpAvP4wCZWDS\nhwIDAQAB\n-----END PUBLIC KEY-----\n"),
+					resource.TestCheckResourceAttr("tfe_oauth_client.foobar", "secret", privateKey),
+					resource.TestCheckResourceAttr("tfe_oauth_client.foobar", "rsa_public_key", publicKey),
 				),
 			},
 		},
@@ -1110,11 +1115,13 @@ func TestAccTFEOAuthClient_frameworkMigration_emptyADOOrgName(t *testing.T) {
 // Sensitive key, secret and rsa_public_key, which Read never writes.
 func TestAccTFEOAuthClient_frameworkMigration_bitbucketDataCenter(t *testing.T) {
 	rInt := rand.New(rand.NewSource(time.Now().UnixNano())).Int()
+	// Generated once so that both migration steps use the same configuration.
+	privateKey, publicKey := testAccOAuthClientRSAKeys(t)
 
 	resource.Test(t, resource.TestCase{
 		PreCheck:     func() { testAccPreCheck(t) },
 		CheckDestroy: testAccCheckTFEOAuthClientDestroy,
-		Steps:        testAccFrameworkMigrationSteps(t, "tfe_oauth_client", "0.84.0", testAccTFEOAuthClient_rsaKeys(rInt)),
+		Steps:        testAccFrameworkMigrationSteps(t, "tfe_oauth_client", "0.84.0", testAccTFEOAuthClient_rsaKeys(rInt, privateKey, publicKey)),
 	})
 }
 
@@ -1325,7 +1332,66 @@ resource "tfe_oauth_client" "foobar" {
 }`, rInt, envGithubToken)
 }
 
-func testAccTFEOAuthClient_rsaKeys(rInt int) string {
+// testAccOAuthClientRSAKeys generates a throwaway RSA key pair for a test, so
+// that no key material is committed to the repository. It returns the
+// PEM-encoded private key (PKCS #1) and public key (PKIX), each ending in a
+// newline.
+func testAccOAuthClientRSAKeys(t *testing.T) (privateKey, publicKey string) {
+	t.Helper()
+
+	key, err := rsa.GenerateKey(cryptorand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generating an RSA key: %v", err)
+	}
+
+	publicKeyDER, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		t.Fatalf("encoding the RSA public key: %v", err)
+	}
+
+	privateKey = string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
+	publicKey = string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: publicKeyDER}))
+	return privateKey, publicKey
+}
+
+func TestOAuthClientRSAKeysFixture(t *testing.T) {
+	privateKey, publicKey := testAccOAuthClientRSAKeys(t)
+
+	privateBlock, _ := pem.Decode([]byte(privateKey))
+	if privateBlock == nil || privateBlock.Type != "RSA PRIVATE KEY" {
+		t.Fatalf("expected a PEM RSA private key, got %q", privateKey)
+	}
+	key, err := x509.ParsePKCS1PrivateKey(privateBlock.Bytes)
+	if err != nil {
+		t.Fatalf("private key does not parse: %v", err)
+	}
+
+	publicBlock, _ := pem.Decode([]byte(publicKey))
+	if publicBlock == nil || publicBlock.Type != "PUBLIC KEY" {
+		t.Fatalf("expected a PEM public key, got %q", publicKey)
+	}
+	parsed, err := x509.ParsePKIXPublicKey(publicBlock.Bytes)
+	if err != nil {
+		t.Fatalf("public key does not parse: %v", err)
+	}
+	if !key.PublicKey.Equal(parsed) {
+		t.Fatal("the public key does not match the private key")
+	}
+
+	// Heredoc values in the test configuration rely on the trailing newline.
+	if privateKey[len(privateKey)-1] != '\n' || publicKey[len(publicKey)-1] != '\n' {
+		t.Fatal("expected PEM values to end in a newline")
+	}
+
+	otherPrivateKey, _ := testAccOAuthClientRSAKeys(t)
+	if otherPrivateKey == privateKey {
+		t.Fatal("expected a different key on every call")
+	}
+}
+
+// testAccTFEOAuthClient_rsaKeys is a Bitbucket Data Center client. secret and
+// rsaPublicKey are PEM values ending in a newline.
+func testAccTFEOAuthClient_rsaKeys(rInt int, secret, rsaPublicKey string) string {
 	return fmt.Sprintf(`
 resource "tfe_organization" "foobar" {
   name  = "tst-terraform-%d"
@@ -1334,23 +1400,16 @@ resource "tfe_organization" "foobar" {
 
 resource "tfe_oauth_client" "foobar" {
   organization     = tfe_organization.foobar.id
-	name 						 = "foobar_oauth"
+  name             = "foobar_oauth"
   api_url          = "https://bbdc.example.com"
   http_url         = "https://bbdc.example.com"
   service_provider = "bitbucket_data_center"
-  key       			 = "1e4843e138b0d44911a50d15e0f7cee4"
+  key              = "1e4843e138b0d44911a50d15e0f7cee4"
   secret           = <<EOT
------BEGIN RSA PRIVATE KEY-----
-MIIEpAIBAAKCAQEAoKizy4xbN6qZFAwIJV24liz/vYBSvR3SjEiUzhpp0uMAmICN
------END RSA PRIVATE KEY-----
-EOT
+%sEOT
   rsa_public_key   = <<EOT
------BEGIN PUBLIC KEY-----
-VGm9w0J8t6gWe745gW6E9NHJGiDKehh58bAtjO0wPvFg5l8Ea9s+PpAvP4wCZWDS
-hwIDAQAB
------END PUBLIC KEY-----
-EOT
-}`, rInt)
+%sEOT
+}`, rInt, secret, rsaPublicKey)
 }
 
 func testAccTFEOAuthClient_agentPool() string {
