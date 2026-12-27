@@ -1,0 +1,7 @@
+kind: BUG FIXES
+body: '`name` now fails at plan time when Terraform could not install a provider with that name, such as one with an underscore.'
+time: 2026-12-27T01:25:00.000000-08:00
+custom:
+    Issue: "2016"
+    Resources: r/tfe_registry_provider
+    User: gerardrecinto
