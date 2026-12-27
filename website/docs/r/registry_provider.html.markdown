@@ -38,7 +38,7 @@ resource "tfe_registry_provider" "example" {
 
 ### Required
 
-- `name` (String) Name of the provider.
+- `name` (String) Name of the provider. Can contain only letters, digits and single dashes, and can't start or end with a dash.
 
 ### Optional
 
