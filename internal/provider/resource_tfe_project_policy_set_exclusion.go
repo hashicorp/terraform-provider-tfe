@@ -67,8 +67,9 @@ func (r *resourceTFEProjectPolicySetExclusionParameter) Metadata(_ context.Conte
 func (r *resourceTFEProjectPolicySetExclusionParameter) Schema(_ context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		Description: "Adds and removes project exclusions from a policy set." +
-			"\n\n-> **Note:** `tfe_policy_set` has an argument `global` that should be `true` to use this resource." +
-			"\n\n~> **Note:** Tag-based scoping and explicit workspace/project associations are mutually exclusive on a policy set. To switch between them, first remove the existing association (`terraform apply`), then add the new one (`terraform apply`). Attempting both in a single apply may fail.",
+			"\n\n-> **Note:** Exclusions work on policy sets that cover all workspaces or all Stacks (`global = true`, or `inclusion_type` set to `global`, `workspaces` or `stacks`)." +
+			"\n\n~> **Note:** Tag-based scoping and explicit workspace/project associations are mutually exclusive on a policy set. To switch between them, first remove the existing association (`terraform apply`), then add the new one (`terraform apply`). Attempting both in a single apply may fail." +
+			"\n\n-> **Note:** Do not mix this resource with scope changes made outside Terraform. Set `inclusion_type` on `tfe_policy_set` so that scope changes made in the UI are reverted on the next apply.",
 		Version: 0,
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
@@ -132,6 +133,7 @@ func (r *resourceTFEProjectPolicySetExclusionParameter) Create(ctx context.Conte
 			},
 		},
 	})
+	err = withPolicySetInclusionTypeHint(ctx, r.config.Client, plan.PolicySetID.ValueString(), err)
 	if err != nil && errors.Is(err, tfe.ErrResourceNotFound) {
 		tflog.Debug(ctx, fmt.Sprintf("Policy set %s no longer exists.", plan.PolicySetID.ValueString()))
 		resp.State.RemoveResource(ctx)

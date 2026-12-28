@@ -23,7 +23,8 @@ func resourceTFEWorkspacePolicySetExclusion() *schema.Resource {
 	return &schema.Resource{
 		Description: "Adds and removes policy sets from an excluded workspace." +
 			"\n\n~> **Note:** `tfe_policy_set` has an argument `workspace_ids` that should not be used alongside this resource because they manage the same attachments." +
-			"\n\n~> **Note:** Tag-based scoping and explicit workspace/project associations are mutually exclusive on a policy set. To switch between them, first remove the existing association (`terraform apply`), then add the new one (`terraform apply`). Attempting both in a single apply may fail.",
+			"\n\n~> **Note:** Tag-based scoping and explicit workspace/project associations are mutually exclusive on a policy set. To switch between them, first remove the existing association (`terraform apply`), then add the new one (`terraform apply`). Attempting both in a single apply may fail." +
+			"\n\n-> **Note:** Do not mix this resource with scope changes made outside Terraform. Set `inclusion_type` on `tfe_policy_set` so that scope changes made in the UI are reverted on the next apply.",
 
 		Create: resourceTFEWorkspacePolicySetExclusionCreate,
 		Read:   resourceTFEWorkspacePolicySetExclusionRead,
@@ -66,6 +67,7 @@ func resourceTFEWorkspacePolicySetExclusionCreate(d *schema.ResourceData, meta i
 	policySetAddWorkspaceExclusionsOptions.WorkspaceExclusions = append(policySetAddWorkspaceExclusionsOptions.WorkspaceExclusions, &tfe.Workspace{ID: workspaceExclusionID})
 
 	err := config.Client.PolicySets.AddWorkspaceExclusions(ctx, policySetID, policySetAddWorkspaceExclusionsOptions)
+	err = withPolicySetInclusionTypeHint(ctx, config.Client, policySetID, err)
 	if err != nil {
 		return fmt.Errorf(
 			"error adding workspace exclusion %s to policy set id %s: %w", workspaceExclusionID, policySetID, err)

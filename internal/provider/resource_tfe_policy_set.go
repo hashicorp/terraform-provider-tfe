@@ -24,6 +24,8 @@ import (
 const (
 	policySetAgentEnabledKey = "agent_enabled"
 	policySetOverridableKey  = "overridable"
+
+	minTFEVersionPolicySetInclusionType = "2.2.0"
 )
 
 func resourceTFEPolicySet() *schema.Resource {
@@ -31,7 +33,10 @@ func resourceTFEPolicySet() *schema.Resource {
 		Description: "Manages policy sets." +
 			"\n\nPolicies are rules enforced on Terraform runs. Three policy-as-code frameworks are integrated with HCP Terraform and Terraform Enterprise: Sentinel, Open Policy Agent (OPA), and Terraform policy (`tfpolicy`). On Terraform Enterprise, Terraform policy requires v2.1.0 or later." +
 			"\n\nPolicy sets are groups of policies that are applied together to related workspaces. By using policy sets, you can group your policies by attributes such as environment or region. Individual policies that are members of policy sets will only be checked for workspaces that the policy set is attached to." +
-			"\n\n-> **Note:** When neither `vcs_repo` nor `policy_ids` is specified, the default behavior is to create an empty non-VCS policy set.",
+			"\n\n-> **Note:** When neither `vcs_repo` nor `policy_ids` is specified, the default behavior is to create an empty non-VCS policy set." +
+			"\n\n-> **Note:** To choose what the policy set applies to, see `inclusion_type`." +
+			"\n\n-> **Note:** Setting `inclusion_type = \"explicit\"` together with `tfe_tag_policy_set` returns a 422 error." +
+			"\n\n-> **Note:** If the policy set stores `stacks` or `tags`, or `workspaces` on a `tfpolicy` policy set, removing `inclusion_type` keeps that type and adding `workspace_ids` fails. Set `inclusion_type = \"explicit\"` instead.",
 
 		Create: resourceTFEPolicySetCreate,
 		Read:   resourceTFEPolicySetRead,
@@ -49,6 +54,9 @@ func resourceTFEPolicySet() *schema.Resource {
 				}
 			}
 			if err := validatePolicySetInclusionTypeWorkspaceIDs(diff.GetRawConfig()); err != nil {
+				return err
+			}
+			if err := validatePolicySetInclusionTypeConfig(diff.GetRawConfig(), tfe.PolicyKind(diff.Get("kind").(string)), diff.NewValueKnown("kind"), storedTagMatchLogic(diff)); err != nil {
 				return err
 			}
 			if err := customizeDiffPolicySetInclusionType(diff); err != nil {
@@ -102,7 +110,7 @@ func resourceTFEPolicySet() *schema.Resource {
 			},
 
 			"global": {
-				Description:   "Whether or not policies in this set will apply to all workspaces. Defaults to `false` when neither `global` nor `inclusion_type` is set. Conflicts with `workspace_ids` and `inclusion_type`. When `inclusion_type` is set, `global` is computed to match it.",
+				Description:   "Whether or not policies in this set will apply to all workspaces. Defaults to `false` when neither `global` nor `inclusion_type` is set. Conflicts with `workspace_ids` and `inclusion_type`. When `inclusion_type` is set, `global` is computed to match it. `global` is not deprecated. On `tfpolicy` policy sets, `inclusion_type = \"workspaces\"` gives `global = false`.",
 				Type:          schema.TypeBool,
 				Optional:      true,
 				Computed:      true,
@@ -110,7 +118,7 @@ func resourceTFEPolicySet() *schema.Resource {
 			},
 
 			"inclusion_type": {
-				Description:   "How the policy set chooses what it applies to. Valid values are `global` (all workspaces and Stacks, `tfpolicy` only), `workspaces` (all workspaces), `stacks` (all Stacks, `tfpolicy` only), `explicit` (the workspaces, projects and Stacks attached to the policy set) and `tags` (workspaces that match the policy set's tags, see `tag_match_logic`). If omitted, `global` applies with its default of `false`, so removing `inclusion_type` from the configuration of a global policy set makes it non-global, as removing `global = true` does. Conflicts with `global`. `workspace_ids` must be empty unless this is `explicit`. Set `inclusion_type` when you manage the policy set's scope with `tfe_workspace_policy_set`, `tfe_project_policy_set`, `tfe_stack_policy_set` or `tfe_tag_policy_set`, so that a scope change made outside Terraform is reverted on the next apply. On Terraform Enterprise releases that do not support `inclusion_type`, use `global`.",
+				Description:   "How the policy set chooses what it applies to. Valid values are `global` (all workspaces and Stacks, `tfpolicy` only), `workspaces` (all workspaces), `stacks` (all Stacks, `tfpolicy` only), `explicit` (the workspaces, projects and Stacks attached to the policy set) and `tags` (workspaces that match the policy set's tags, see `tag_match_logic`). If omitted, `global` applies with its default of `false`, so removing `inclusion_type` from the configuration of a global policy set makes it non-global, as removing `global = true` does. Conflicts with `global`. `workspace_ids` must be empty unless this is `explicit`. Set `inclusion_type` when you manage the policy set's scope with `tfe_workspace_policy_set`, `tfe_project_policy_set`, `tfe_stack_policy_set` or `tfe_tag_policy_set`, so that a scope change made outside Terraform is reverted on the next apply. Requires HCP Terraform or Terraform Enterprise 2.2 or later. `global` and `stacks` require `kind` to be `tfpolicy` and Stacks to be enabled for the organization. `stacks` and `explicit` reject `tag_match_logic`. `tags` requires `tag_match_logic` unless a value is already stored.",
 				Type:          schema.TypeString,
 				Optional:      true,
 				Computed:      true,
@@ -242,13 +250,70 @@ func resourceTFEPolicySet() *schema.Resource {
 			},
 
 			"tag_match_logic": {
-				Description:  "Controls how this policy set matches workspaces by tags. \"any\" (default) — applies to workspaces that have at least one of the configured tags. \"all\" — applies only to workspaces that have every configured tag. Applies to both tag inclusions (tfe_tag_policy_set) and tag exclusions (tfe_tag_policy_set_exclusion).",
+				Description:  "Controls how this policy set matches workspaces by tags. `any` matches workspaces that have at least one of the tags. `all` matches workspaces that have every tag. It applies to tag inclusions and tag exclusions. It is required when `inclusion_type = \"tags\"`. On update you can leave it out if a value is already stored, and the stored value is kept. It must not be set when `inclusion_type` is `stacks` or `explicit`. In other cases, removing it clears the stored value. A policy set that stores the `tags` inclusion type cannot have it cleared.",
 				Type:         schema.TypeString,
 				Optional:     true,
 				ValidateFunc: validation.StringInSlice([]string{"any", "all"}, false),
+				// Omitting tag_match_logic with inclusion_type "tags" keeps the stored value instead of
+				// planning a reset to "".
+				DiffSuppressFunc: func(_, old, new string, d *schema.ResourceData) bool {
+					cfg := d.GetRawConfig()
+					if new != "" || old == "" || cfg.IsNull() || !cfg.IsKnown() {
+						return false
+					}
+					it := cfg.GetAttr("inclusion_type")
+					return cfg.GetAttr("tag_match_logic").IsNull() && it.IsKnown() && !it.IsNull() && it.AsString() == "tags"
+				},
 			},
 		},
 	}
+}
+
+func storedTagMatchLogic(diff *schema.ResourceDiff) string {
+	old, _ := diff.GetChange("tag_match_logic")
+	s, _ := old.(string)
+	return s
+}
+
+func checkPolicySetInclusionTypeSupported(isCloud bool, remoteVersion string) error {
+	meets, err := meetsMinTFEVersion(isCloud, remoteVersion, minTFEVersionPolicySetInclusionType)
+	if err == nil && meets {
+		return nil
+	}
+	detail := ""
+	if err != nil {
+		detail = fmt.Sprintf(" (version check error: %v)", err)
+	}
+	return fmt.Errorf("inclusion_type requires HCP Terraform or Terraform Enterprise 2.2 or later, but this instance reports version %q%s. Use `global` instead on older Terraform Enterprise releases", remoteVersion, detail)
+}
+
+func validatePolicySetInclusionTypeConfig(config cty.Value, kind tfe.PolicyKind, kindKnown bool, storedTagMatchLogic string) error {
+	if !config.IsKnown() || config.IsNull() {
+		return nil
+	}
+	it := config.GetAttr("inclusion_type")
+	if !it.IsKnown() || it.IsNull() {
+		return nil
+	}
+	t := it.AsString()
+	tml := config.GetAttr("tag_match_logic")
+	if (t == "global" || t == "stacks") && kindKnown && kind != tfe.TFPolicy {
+		return fmt.Errorf("inclusion_type %q requires kind \"tfpolicy\"", t)
+	}
+	if !tml.IsKnown() {
+		return nil
+	}
+	switch t {
+	case "stacks", "explicit":
+		if !tml.IsNull() {
+			return fmt.Errorf("tag_match_logic must be omitted when inclusion_type is %q", t)
+		}
+	case "tags":
+		if tml.IsNull() && storedTagMatchLogic != "any" && storedTagMatchLogic != "all" {
+			return fmt.Errorf("tag_match_logic must be \"any\" or \"all\" when inclusion_type is \"tags\"")
+		}
+	}
+	return nil
 }
 
 func resourceTFEPolicySetCreate(d *schema.ResourceData, meta interface{}) error {
@@ -270,6 +335,9 @@ func resourceTFEPolicySetCreate(d *schema.ResourceData, meta interface{}) error 
 		options.Global = tfe.Bool(d.Get("global").(bool))
 	}
 	if !rawConfig.GetAttr("inclusion_type").IsNull() {
+		if err := checkPolicySetInclusionTypeSupported(config.Client.IsCloud(), config.RemoteTFEVersion()); err != nil {
+			return err
+		}
 		options.InclusionType = tfe.NullableString(d.Get("inclusion_type").(string))
 	}
 
@@ -467,6 +535,12 @@ func resourceTFEPolicySetRead(d *schema.ResourceData, meta interface{}) error {
 
 func resourceTFEPolicySetUpdate(d *schema.ResourceData, meta interface{}) error {
 	config := meta.(ConfiguredClient)
+
+	if !d.GetRawConfig().GetAttr("inclusion_type").IsNull() && d.HasChange("inclusion_type") {
+		if err := checkPolicySetInclusionTypeSupported(config.Client.IsCloud(), config.RemoteTFEVersion()); err != nil {
+			return err
+		}
+	}
 
 	kind := tfe.PolicyKind(d.Get("kind").(string))
 	if err := validateTFPolicySetAttributes(d.GetRawConfig(), kind); err != nil {

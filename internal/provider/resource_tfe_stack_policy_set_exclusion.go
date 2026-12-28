@@ -54,7 +54,8 @@ func (r *resourceStackPolicySetExclusion) Schema(_ context.Context, _ resource.S
 			"\n\n~> **Note:** A Stack cannot be both included in and excluded from the same policy set." +
 			"\n\n~> **Note:** Tag-based scoping and explicit workspace/project/Stack associations are mutually exclusive on a policy set. " +
 			"To switch between them, first remove the existing association (`terraform apply`), then add the new one (`terraform apply`). " +
-			"Attempting both in a single apply may fail.",
+			"Attempting both in a single apply may fail." +
+			"\n\n-> **Note:** Do not mix this resource with scope changes made outside Terraform. Set `inclusion_type` on `tfe_policy_set` so that scope changes made in the UI are reverted on the next apply.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Description: "The composite ID of the Stack exclusion, in the format `<STACK_ID>/<POLICY_SET_ID>`.",
@@ -140,6 +141,7 @@ func (r *resourceStackPolicySetExclusion) Create(ctx context.Context, req resour
 	}
 
 	if err := r.writeStackExclusionRelationship(ctx, policySetID, stackID, false); err != nil {
+		err = withPolicySetInclusionTypeHint(ctx, r.config.Client, policySetID, err)
 		resp.Diagnostics.AddError("Error Creating Stack Policy Set Exclusion",
 			fmt.Sprintf("Policy set %q, stack %q: %s", policySetID, stackID, err.Error()))
 		return

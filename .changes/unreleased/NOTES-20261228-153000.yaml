@@ -1,0 +1,7 @@
+kind: NOTES
+body: '`inclusion_type` on `tfe_policy_set` needs HCP Terraform or Terraform Enterprise 2.2 or later, and the provider returns an error on older releases. `global` is not deprecated. Configurations that do not set `inclusion_type` work unchanged.'
+time: 2026-12-28T15:30:00.123456+05:30
+custom:
+    Resources: |
+        r/tfe_policy_set
+    User: vidt-git
