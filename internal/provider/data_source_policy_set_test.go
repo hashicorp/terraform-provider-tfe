@@ -588,3 +588,51 @@ data "tfe_policy_set" "bar" {
   depends_on   = [tfe_policy_set.test]
 }`, rInt, organization, rInt, organization, organization)
 }
+
+func TestAccTFEPolicySetDataSource_inclusionType(t *testing.T) {
+	skipUnlessPolicySetInclusionTypeEnabled(t)
+
+	tfeClient, err := getClientUsingEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	org, orgCleanup := createBusinessOrganization(t, tfeClient)
+	t.Cleanup(orgCleanup)
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccMuxedProviders,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccTFEPolicySetDataSourceConfig_inclusionType(org.Name),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("data.tfe_policy_set.bar", "inclusion_type", "workspaces"),
+					resource.TestCheckResourceAttr("data.tfe_policy_set.bar", "global", "true"),
+				),
+			},
+		},
+	})
+}
+
+func testAccTFEPolicySetDataSourceConfig_inclusionType(organization string) string {
+	return fmt.Sprintf(`
+resource "tfe_sentinel_policy" "foo" {
+  name         = "policy-foo"
+  policy       = "main = rule { true }"
+  organization = "%[1]s"
+}
+
+resource "tfe_policy_set" "foobar" {
+  name           = "tst-inclusion-type-ds"
+  organization   = "%[1]s"
+  kind           = "sentinel"
+  policy_ids     = [tfe_sentinel_policy.foo.id]
+  inclusion_type = "workspaces"
+}
+
+data "tfe_policy_set" "bar" {
+  name         = tfe_policy_set.foobar.name
+  organization = "%[1]s"
+}`, organization)
+}

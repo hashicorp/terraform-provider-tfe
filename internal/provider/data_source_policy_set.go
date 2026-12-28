@@ -53,6 +53,12 @@ func dataSourceTFEPolicySet() *schema.Resource {
 				Computed:    true,
 			},
 
+			"inclusion_type": {
+				Description: "How the policy set chooses what it applies to: `global`, `workspaces`, `stacks`, `explicit` or `tags`. Empty when no inclusion type is stored.",
+				Type:        schema.TypeString,
+				Computed:    true,
+			},
+
 			"kind": {
 				Description: "The policy-as-code framework for the policy. Valid values are \"sentinel\", \"opa\", and \"tfpolicy\".",
 				Type:        schema.TypeString,
@@ -193,6 +199,11 @@ func dataSourceTFEPolicySetRead(d *schema.ResourceData, meta interface{}) error 
 				d.Set("name", policySet.Name)
 				d.Set("description", policySet.Description)
 				d.Set("global", policySet.Global)
+				inclusionType := ""
+				if policySet.InclusionType != nil {
+					inclusionType = *policySet.InclusionType
+				}
+				d.Set("inclusion_type", inclusionType)
 				d.Set("policies_path", policySet.PoliciesPath)
 				d.Set("policy_update_patterns", policySet.PolicyUpdatePatterns)
 				d.Set("agent_enabled", policySet.AgentEnabled)
