@@ -110,7 +110,7 @@ func resourceTFEPolicySet() *schema.Resource {
 			},
 
 			"global": {
-				Description:   "Whether or not policies in this set will apply to all workspaces. Defaults to `false` when neither `global` nor `inclusion_type` is set. Conflicts with `workspace_ids` and `inclusion_type`. When `inclusion_type` is set, `global` is computed to match it. `global` is not deprecated. On `tfpolicy` policy sets, `inclusion_type = \"workspaces\"` gives `global = false`.",
+				Description:   "Whether or not policies in this set will apply to all workspaces. If omitted, the provider keeps the policy set's current scope: removing `global = true` from the configuration does not make the policy set non-global. Setting `workspace_ids` without `global` or `inclusion_type` makes the policy set non-global. Conflicts with `workspace_ids` and `inclusion_type`. When `inclusion_type` is set, `global` is computed to match it. `global` is not deprecated. On `tfpolicy` policy sets, `inclusion_type = \"workspaces\"` gives `global = false`.",
 				Type:          schema.TypeBool,
 				Optional:      true,
 				Computed:      true,
@@ -118,7 +118,7 @@ func resourceTFEPolicySet() *schema.Resource {
 			},
 
 			"inclusion_type": {
-				Description:   "How the policy set chooses what it applies to. Valid values are `global` (all workspaces and Stacks, `tfpolicy` only), `workspaces` (all workspaces), `stacks` (all Stacks, `tfpolicy` only), `explicit` (the workspaces, projects and Stacks attached to the policy set) and `tags` (workspaces that match the policy set's tags, see `tag_match_logic`). If omitted, `global` applies with its default of `false`, so removing `inclusion_type` from the configuration of a global policy set makes it non-global, as removing `global = true` does. Conflicts with `global`. `workspace_ids` must be empty unless this is `explicit`. Set `inclusion_type` when you manage the policy set's scope with `tfe_workspace_policy_set`, `tfe_project_policy_set`, `tfe_stack_policy_set` or `tfe_tag_policy_set`, so that a scope change made outside Terraform is reverted on the next apply. Requires HCP Terraform or Terraform Enterprise 2.2 or later. `global` and `stacks` require `kind` to be `tfpolicy` and Stacks to be enabled for the organization. `stacks` and `explicit` reject `tag_match_logic`. `tags` requires `tag_match_logic` unless a value is already stored.",
+				Description:   "How the policy set chooses what it applies to. Valid values are `global` (all workspaces and Stacks, `tfpolicy` only), `workspaces` (all workspaces), `stacks` (all Stacks, `tfpolicy` only), `explicit` (the workspaces, projects and Stacks attached to the policy set) and `tags` (workspaces that match the policy set's tags, see `tag_match_logic`). If omitted, the provider keeps the stored value. Conflicts with `global`. `workspace_ids` must be empty unless this is `explicit`. Set `inclusion_type` when you manage the policy set's scope with `tfe_workspace_policy_set`, `tfe_project_policy_set`, `tfe_stack_policy_set` or `tfe_tag_policy_set`, so that a scope change made outside Terraform is reverted on the next apply. Requires HCP Terraform or Terraform Enterprise 2.2 or later. `global` and `stacks` require `kind` to be `tfpolicy` and Stacks to be enabled for the organization. `stacks` and `explicit` reject `tag_match_logic`. `tags` requires `tag_match_logic` unless a value is already stored.",
 				Type:          schema.TypeString,
 				Optional:      true,
 				Computed:      true,
@@ -601,7 +601,7 @@ func resourceTFEPolicySetUpdate(d *schema.ResourceData, meta interface{}) error 
 			if d.HasChange("inclusion_type") {
 				options.InclusionType = tfe.NullableString(d.Get("inclusion_type").(string))
 			}
-		} else if d.HasChange("global") {
+		} else if d.HasChange("global") && (!rawConfig.GetAttr("global").IsNull() || !rawConfig.GetAttr("workspace_ids").IsNull()) {
 			options.Global = tfe.Bool(global)
 		}
 
@@ -854,18 +854,21 @@ func customizeDiffPolicySetInclusionType(diff *schema.ResourceDiff) error {
 	if !g.IsNull() && (!g.IsKnown() || diff.HasChange("global")) {
 		return diff.SetNewComputed("inclusion_type")
 	}
-	// Emulate the released provider's `Default: false` for global (the SDK forbids
-	// Default with Computed). Sending global=false makes Atlas clear a stored type.
-	if g.IsNull() && it.IsNull() {
-		wasGlobal := diff.Get("global").(bool)
-		if wasGlobal || diff.Id() == "" {
-			if err := diff.SetNew("global", false); err != nil {
+	// workspace_ids without global or inclusion_type means "selected workspaces",
+	// so a global policy set must become non-global.
+	ws := config.GetAttr("workspace_ids")
+	if g.IsNull() && it.IsNull() && !ws.IsNull() && diff.Get("global").(bool) {
+		if !ws.IsKnown() {
+			// It may resolve to null at apply, so don't plan a known global.
+			if err := diff.SetNewComputed("global"); err != nil {
 				return err
 			}
-		}
-		if wasGlobal {
 			return diff.SetNewComputed("inclusion_type")
 		}
+		if err := diff.SetNew("global", false); err != nil {
+			return err
+		}
+		return diff.SetNewComputed("inclusion_type")
 	}
 	return nil
 }

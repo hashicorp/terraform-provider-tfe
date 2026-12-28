@@ -2716,8 +2716,7 @@ func TestAccTFEPolicySet_inclusionTypeExplicitRejectsTagPolicySet(t *testing.T) 
 	})
 }
 
-// Removing inclusion_type: all-scope types fall back to the global default (false);
-// scoped types keep their current value.
+// Removing inclusion_type keeps the stored value for every type.
 func TestAccTFEPolicySet_removeInclusionType(t *testing.T) {
 	skipUnlessPolicySetInclusionTypeEnabled(t)
 
@@ -2730,18 +2729,6 @@ func TestAccTFEPolicySet_removeInclusionType(t *testing.T) {
 	t.Cleanup(orgCleanup)
 
 	resourceName := "tfe_policy_set.foobar"
-	// inclusion_type is computed, so it may be null or empty once removed.
-	checkInclusionTypeEmpty := func(s *terraform.State) error {
-		rs, ok := s.RootModule().Resources[resourceName]
-		if !ok {
-			return fmt.Errorf("not found: %s", resourceName)
-		}
-		if v := rs.Primary.Attributes["inclusion_type"]; v != "" {
-			return fmt.Errorf("expected empty inclusion_type, got %q", v)
-		}
-		return nil
-	}
-
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheck(t) },
 		ProtoV6ProviderFactories: testAccMuxedProviders,
@@ -2757,13 +2744,11 @@ func TestAccTFEPolicySet_removeInclusionType(t *testing.T) {
 			{
 				Config: testAccTFEPolicySet_inclusionType(org.Name, "d", ""),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
-					PreApply: []plancheck.PlanCheck{
-						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
-					},
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
 				},
 				Check: resource.ComposeTestCheckFunc(
-					resource.TestCheckResourceAttr(resourceName, "global", "false"),
-					checkInclusionTypeEmpty,
+					resource.TestCheckResourceAttr(resourceName, "inclusion_type", "workspaces"),
+					resource.TestCheckResourceAttr(resourceName, "global", "true"),
 				),
 			},
 			{
@@ -2843,8 +2828,8 @@ resource "tfe_policy_set" "tag_match_logic" {
 	})
 }
 
-// Not gated: removing global from the config reverts it to the default of false, as in the released provider.
-func TestAccTFEPolicySet_removeGlobalRevertsToDefault(t *testing.T) {
+// Not gated: removing global from the config must keep the current scope.
+func TestAccTFEPolicySet_removeGlobalKeepsScope(t *testing.T) {
 	skipIfUnitTest(t)
 
 	tfeClient, err := getClientUsingEnv()
@@ -2870,10 +2855,10 @@ func TestAccTFEPolicySet_removeGlobalRevertsToDefault(t *testing.T) {
 				Config: testAccTFEPolicySet_inclusionType(org.Name, "global", ""),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
-						plancheck.ExpectResourceAction("tfe_policy_set.foobar", plancheck.ResourceActionUpdate),
+						plancheck.ExpectEmptyPlan(),
 					},
 				},
-				Check: resource.TestCheckResourceAttr(resourceName, "global", "false"),
+				Check: resource.TestCheckResourceAttr(resourceName, "global", "true"),
 			},
 		},
 	})
@@ -2954,25 +2939,25 @@ func TestPolicySetCustomizeDiffInclusionType(t *testing.T) {
 			config:         map[string]cty.Value{"global": cty.UnknownVal(cty.Bool)},
 			wantITComputed: true,
 		},
-		"wholly unknown workspace_ids still plans known global false": {
-			state:      map[string]cty.Value{"global": cty.True, "inclusion_type": cty.StringVal("")},
-			config:     map[string]cty.Value{"workspace_ids": cty.UnknownVal(cty.Set(str))},
-			wantGlobal: "false", wantITComputed: true,
+		"wholly unknown workspace_ids makes global computed": {
+			state:          map[string]cty.Value{"global": cty.True, "inclusion_type": cty.StringVal("")},
+			config:         map[string]cty.Value{"workspace_ids": cty.UnknownVal(cty.Set(str))},
+			wantGlobalComp: true, wantITComputed: true,
 		},
-		"neither attribute reverts drifted global": {
+		"neither attribute with global true keeps scope": {
 			state:      map[string]cty.Value{"global": cty.True, "inclusion_type": cty.StringVal("")},
 			config:     map[string]cty.Value{},
-			wantGlobal: "false", wantITComputed: true,
+			wantNoDiff: true,
 		},
 		"neither attribute with global false has no diff": {
 			state:      map[string]cty.Value{"global": cty.False, "inclusion_type": cty.StringVal("")},
 			config:     map[string]cty.Value{},
 			wantNoDiff: true,
 		},
-		"new resource with neither attribute plans global false": {
-			config:     map[string]cty.Value{},
-			noState:    true,
-			wantGlobal: "false",
+		"new resource with neither attribute plans global computed": {
+			config:         map[string]cty.Value{},
+			noState:        true,
+			wantGlobalComp: true,
 		},
 		"inclusion_type workspaces config matches state": {
 			state:      map[string]cty.Value{"global": cty.True, "inclusion_type": cty.StringVal("workspaces")},
