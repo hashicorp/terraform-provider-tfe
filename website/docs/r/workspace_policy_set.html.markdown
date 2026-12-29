@@ -5,6 +5,7 @@ description: |-
   Adds and removes policy sets from a workspace.
   ~> Note: tfe_policy_set has an argument workspace_ids that should not be used alongside this resource as they manage the same attachments.
   ~> Note: Tag-based scoping and explicit workspace/project associations are mutually exclusive on a policy set. To switch between them, first remove the existing association (terraform apply), then add the new one (terraform apply).
+  -> Note: Do not mix this resource with scope changes made outside Terraform. Set inclusion_type on tfe_policy_set so that scope changes made in the UI are reverted on the next apply.
 ---
 
 # Resource: tfe_workspace_policy_set
@@ -14,6 +15,8 @@ Adds and removes policy sets from a workspace.
 ~> **Note:** `tfe_policy_set` has an argument `workspace_ids` that should not be used alongside this resource as they manage the same attachments.
 
 ~> **Note:** Tag-based scoping and explicit workspace/project associations are mutually exclusive on a policy set. To switch between them, first remove the existing association (`terraform apply`), then add the new one (`terraform apply`).
+
+-> **Note:** Do not mix this resource with scope changes made outside Terraform. Set `inclusion_type` on `tfe_policy_set` so that scope changes made in the UI are reverted on the next apply.
 
 ## Example Usage
 

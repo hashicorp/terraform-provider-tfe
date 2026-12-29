@@ -3,17 +3,20 @@ layout: "tfe"
 page_title: "Terraform Enterprise: Resource tfe_stack_policy_set"
 description: |-
   Manages Stack inclusions on a Terraform policy (tfpolicy) policy set. Stack inclusions scope policy set enforcement to the specified Stack. On Terraform Enterprise, requires v2.1.0 or later.
-  ~> Note: The policy set must not be global. To exempt a Stack from a global policy set, use tfe_stack_policy_set_exclusion. A Stack cannot be both included in and excluded from the same policy set.
+  ~> Note: The policy set must not be global, and inclusion_type must be explicit when it is set. To exempt a Stack from a global policy set, use tfe_stack_policy_set_exclusion. A Stack cannot be both included in and excluded from the same policy set.
   ~> Note: Tag-based scoping and explicit workspace/project/Stack associations are mutually exclusive on a policy set. To switch between them, first remove the existing association (terraform apply), then add the new one (terraform apply). Attempting both in a single apply may fail.
+  -> Note: Do not mix this resource with scope changes made outside Terraform. Set inclusion_type on tfe_policy_set so that scope changes made in the UI are reverted on the next apply.
 ---
 
 # Resource: tfe_stack_policy_set
 
 Manages Stack inclusions on a Terraform policy (`tfpolicy`) policy set. Stack inclusions scope policy set enforcement to the specified Stack. On Terraform Enterprise, requires v2.1.0 or later.
 
-~> **Note:** The policy set must not be global. To exempt a Stack from a global policy set, use `tfe_stack_policy_set_exclusion`. A Stack cannot be both included in and excluded from the same policy set.
+~> **Note:** The policy set must not be global, and `inclusion_type` must be `explicit` when it is set. To exempt a Stack from a global policy set, use `tfe_stack_policy_set_exclusion`. A Stack cannot be both included in and excluded from the same policy set.
 
 ~> **Note:** Tag-based scoping and explicit workspace/project/Stack associations are mutually exclusive on a policy set. To switch between them, first remove the existing association (`terraform apply`), then add the new one (`terraform apply`). Attempting both in a single apply may fail.
+
+-> **Note:** Do not mix this resource with scope changes made outside Terraform. Set `inclusion_type` on `tfe_policy_set` so that scope changes made in the UI are reverted on the next apply.
 
 ## Example Usage
 

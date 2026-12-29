@@ -59,12 +59,13 @@ func (r *resourceStackPolicySet) Schema(_ context.Context, _ resource.SchemaRequ
 		Description: "Manages Stack inclusions on a Terraform policy (`tfpolicy`) policy set. " +
 			"Stack inclusions scope policy set enforcement to the specified Stack. " +
 			"On Terraform Enterprise, requires v" + minTFEVersionStackPolicySets + " or later." +
-			"\n\n~> **Note:** The policy set must not be global. " +
+			"\n\n~> **Note:** The policy set must not be global, and `inclusion_type` must be `explicit` when it is set. " +
 			"To exempt a Stack from a global policy set, use `tfe_stack_policy_set_exclusion`. " +
 			"A Stack cannot be both included in and excluded from the same policy set." +
 			"\n\n~> **Note:** Tag-based scoping and explicit workspace/project/Stack associations are mutually exclusive on a policy set. " +
 			"To switch between them, first remove the existing association (`terraform apply`), then add the new one (`terraform apply`). " +
-			"Attempting both in a single apply may fail.",
+			"Attempting both in a single apply may fail." +
+			"\n\n-> **Note:** Do not mix this resource with scope changes made outside Terraform. Set `inclusion_type` on `tfe_policy_set` so that scope changes made in the UI are reverted on the next apply.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Description: "The composite ID of the Stack inclusion, in the format `<STACK_ID>/<POLICY_SET_ID>`.",
@@ -148,6 +149,7 @@ func (r *resourceStackPolicySet) Create(ctx context.Context, req resource.Create
 	}
 
 	if err := r.writeStackRelationship(ctx, policySetID, stackID, false); err != nil {
+		err = withPolicySetInclusionTypeHint(ctx, r.config.Client, policySetID, err)
 		resp.Diagnostics.AddError("Error Creating Stack Policy Set Association",
 			fmt.Sprintf("Policy set %q, stack %q: %s", policySetID, stackID, err.Error()))
 		return
@@ -310,7 +312,11 @@ func policySetHasStack(ps models.PolicySetsable, stackID string, exclusion bool)
 	if attrs := ps.GetAttributes(); !exclusion && attrs != nil && attrs.GetGlobal() != nil && *attrs.GetGlobal() {
 		return false, nil
 	}
+	// Atlas omits "stacks" for workspaces/stacks-scoped sets with no explicit stacks.
 	if ps.GetRelationships() == nil {
+		if !exclusion {
+			return false, nil
+		}
 		return false, fmt.Errorf("policy set response is missing relationships")
 	}
 	name := "stacks"
@@ -318,6 +324,9 @@ func policySetHasStack(ps models.PolicySetsable, stackID string, exclusion bool)
 	if exclusion {
 		name = "stack-exclusions"
 		relationship = ps.GetRelationships().GetStackExclusions()
+	}
+	if !exclusion && (relationship == nil || relationship.GetData() == nil) {
+		return false, nil
 	}
 	if relationship == nil || relationship.GetData() == nil {
 		return false, fmt.Errorf("policy set response is missing %s relationship data", name)

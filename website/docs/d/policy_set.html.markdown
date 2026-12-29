@@ -34,6 +34,7 @@ The following arguments are supported:
 * `name` - Name of the policy set.
 * `description` - Description of the policy set.
 * `global` - Whether or not the policy set applies to all workspaces in the organization.
+* `inclusion_type` - How the policy set chooses what it applies to: `global`, `workspaces`, `stacks`, `explicit` or `tags`. Empty when no inclusion type is stored.
 * `kind` - The policy-as-code framework for the policy. Valid values are "sentinel", "opa", and "tfpolicy".
 * `agent_enabled` - Whether or not the policy set is run as a policy evaluation within the agent. True by default for all "opa" policy sets.
 * `policy_tool_version` - The policy tool version to run the evaluation against. For "opa" policy sets, 'latest' will not be a valid input. For "tfpolicy" policy sets, this is 'latest' when no version was specified, or 'managed' when the version is resolved from the configuration of a versioned policy set, such as one sourced from a VCS repository.

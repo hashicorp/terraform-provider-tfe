@@ -1,0 +1,8 @@
+kind: ENHANCEMENTS
+body: Add `inclusion_type` to choose a policy set's scope, including all workspaces and all Stacks for `tfpolicy` policy sets.
+time: 2026-12-28T15:09:34.618940+05:30
+custom:
+    Resources: |
+        r/tfe_policy_set
+        d/tfe_policy_set
+    User: vidt-git

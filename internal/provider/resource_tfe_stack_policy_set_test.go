@@ -12,6 +12,7 @@ import (
 	"time"
 
 	tfev2 "github.com/hashicorp/go-tfe/v2"
+	"github.com/hashicorp/go-tfe/v2/api/models"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
@@ -383,5 +384,55 @@ func skipUnlessStackPolicySetsSupported(t *testing.T) {
 	if !supported {
 		t.Skipf("Stack policy sets require Terraform Enterprise %s or later; this instance reports %s.",
 			minTFEVersionStackPolicySets, client.RemoteTFEVersion())
+	}
+}
+
+func TestPolicySetHasStack(t *testing.T) {
+	stacks := func(ids ...string) models.StacksHasManyable {
+		var items []models.StacksIdentifierable
+		for _, id := range ids {
+			item := models.NewStacksIdentifier()
+			item.SetId(&id)
+			items = append(items, item)
+		}
+		h := models.NewStacksHasMany()
+		h.SetData(items)
+		return h
+	}
+	policySet := func(global bool, rels models.PolicySets_relationshipsable) models.PolicySetsable {
+		ps := models.NewPolicySets()
+		attrs := models.NewPolicySets_attributes()
+		attrs.SetGlobal(&global)
+		ps.SetAttributes(attrs)
+		ps.SetRelationships(rels)
+		return ps
+	}
+	withStacks := func(h models.StacksHasManyable) models.PolicySets_relationshipsable {
+		r := models.NewPolicySets_relationships()
+		r.SetStacks(h)
+		return r
+	}
+
+	cases := map[string]struct {
+		ps        models.PolicySetsable
+		exclusion bool
+		want      bool
+		wantErr   bool
+	}{
+		"global inclusion":            {policySet(true, nil), false, false, false},
+		"nil relationships inclusion": {policySet(false, nil), false, false, false},
+		"no stacks inclusion":         {policySet(false, models.NewPolicySets_relationships()), false, false, false},
+		"stack present":               {policySet(false, withStacks(stacks("st-1", "st-2"))), false, true, false},
+		"stack absent":                {policySet(false, withStacks(stacks("st-2"))), false, false, false},
+		"no exclusions lookup":        {policySet(false, withStacks(stacks("st-1"))), true, false, true},
+		"empty stack ID":              {policySet(false, withStacks(stacks(""))), false, false, true},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got, err := policySetHasStack(tc.ps, "st-1", tc.exclusion)
+			if (err != nil) != tc.wantErr || got != tc.want {
+				t.Fatalf("got (%v, %v), want (%v, err=%v)", got, err, tc.want, tc.wantErr)
+			}
+		})
 	}
 }

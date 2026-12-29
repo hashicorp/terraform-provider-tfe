@@ -1,0 +1,6 @@
+kind: NOTES
+body: '`global` is now optional and computed with no default, and is only sent when configured. Removing `global = true` from the configuration now keeps the policy set''s scope instead of making it non-global. Configuring `workspace_ids` without `global` still makes a global policy set non-global.'
+time: 2026-12-28T15:09:34.618940+05:30
+custom:
+    Resources: r/tfe_policy_set
+    User: vidt-git

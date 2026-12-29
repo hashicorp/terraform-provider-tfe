@@ -17,6 +17,7 @@ import (
 	"github.com/hashicorp/go-cty/cty"
 	tfe "github.com/hashicorp/go-tfe"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
+	sdkterraform "github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
@@ -2359,4 +2360,843 @@ resource "tfe_workspace_policy_set_exclusion" "test" {
   policy_set_id = tfe_policy_set.test.id
   workspace_id  = tfe_workspace.test.id
 }`, rInt, organization, rInt, organization)
+}
+
+func TestPolicySetGlobalForInclusionType(t *testing.T) {
+	cases := map[string][3]bool{ // sentinel, opa, tfpolicy
+		"global":     {true, true, true},
+		"workspaces": {true, true, false},
+		"stacks":     {false, false, false},
+		"explicit":   {false, false, false},
+		"tags":       {false, false, false},
+	}
+	for it, want := range cases {
+		for i, kind := range []tfe.PolicyKind{tfe.Sentinel, tfe.OPA, tfe.TFPolicy} {
+			if got := policySetGlobalForInclusionType(it, kind); got != want[i] {
+				t.Errorf("%s/%s: got %v, want %v", it, kind, got, want[i])
+			}
+		}
+	}
+}
+
+func TestIsAllScopePolicySetInclusionType(t *testing.T) {
+	for it, want := range map[string]bool{
+		"global": true, "workspaces": true, "stacks": true,
+		"explicit": false, "tags": false, "": false,
+	} {
+		if got := isAllScopePolicySetInclusionType(it); got != want {
+			t.Errorf("%q: got %v, want %v", it, got, want)
+		}
+	}
+}
+
+func policySetInclusionTypeRawConfig(inclusionType, workspaceIDs cty.Value) cty.Value {
+	return cty.ObjectVal(map[string]cty.Value{
+		"inclusion_type": inclusionType,
+		"workspace_ids":  workspaceIDs,
+	})
+}
+
+func TestValidatePolicySetInclusionTypeWorkspaceIDs(t *testing.T) {
+	str := cty.String
+	nonEmpty := cty.SetVal([]cty.Value{cty.StringVal("ws-1")})
+	cases := map[string]struct {
+		config  cty.Value
+		wantErr bool
+	}{
+		"null config":             {cty.NullVal(cty.DynamicPseudoType), false},
+		"dynamic unknown":         {cty.DynamicVal, false},
+		"inclusion_type null":     {policySetInclusionTypeRawConfig(cty.NullVal(str), nonEmpty), false},
+		"inclusion_type unknown":  {policySetInclusionTypeRawConfig(cty.UnknownVal(str), nonEmpty), false},
+		"explicit non-empty":      {policySetInclusionTypeRawConfig(cty.StringVal("explicit"), nonEmpty), false},
+		"set with unknown member": {policySetInclusionTypeRawConfig(cty.StringVal("global"), cty.SetVal([]cty.Value{cty.UnknownVal(str)})), false},
+	}
+	for _, it := range []string{"global", "workspaces", "stacks", "tags"} {
+		v := cty.StringVal(it)
+		cases[it+" non-empty"] = struct {
+			config  cty.Value
+			wantErr bool
+		}{policySetInclusionTypeRawConfig(v, nonEmpty), true}
+		cases[it+" null"] = struct {
+			config  cty.Value
+			wantErr bool
+		}{policySetInclusionTypeRawConfig(v, cty.NullVal(cty.Set(str))), false}
+		cases[it+" empty"] = struct {
+			config  cty.Value
+			wantErr bool
+		}{policySetInclusionTypeRawConfig(v, cty.SetValEmpty(str)), false}
+		cases[it+" unknown"] = struct {
+			config  cty.Value
+			wantErr bool
+		}{policySetInclusionTypeRawConfig(v, cty.UnknownVal(cty.Set(str))), false}
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			err := validatePolicySetInclusionTypeWorkspaceIDs(tc.config)
+			if !tc.wantErr {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "workspace_ids must be empty when inclusion_type is") {
+				t.Fatalf("expected workspace_ids error, got: %v", err)
+			}
+		})
+	}
+}
+
+const EnablePolicySetInclusionTypeEnvName = "ENABLE_POLICY_SET_INCLUSION_TYPE"
+
+func skipUnlessPolicySetInclusionTypeEnabled(t *testing.T) {
+	t.Helper()
+	skipIfUnitTest(t)
+	skipIfEnterprise(t)
+
+	if value, ok := os.LookupEnv(EnablePolicySetInclusionTypeEnvName); !ok || value == "" {
+		t.Skipf("Skipping tests for policy set inclusion_type. Set '%s' to enable tests.", EnablePolicySetInclusionTypeEnvName)
+	}
+}
+
+func TestAccTFEPolicySet_inclusionTypeWorkspaces(t *testing.T) {
+	skipUnlessPolicySetInclusionTypeEnabled(t)
+
+	tfeClient, err := getClientUsingEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	org, orgCleanup := createBusinessOrganization(t, tfeClient)
+	t.Cleanup(orgCleanup)
+
+	resourceName := "tfe_policy_set.foobar"
+	wsScope := `inclusion_type = "workspaces"`
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccMuxedProviders,
+		CheckDestroy:             testAccCheckTFEPolicySetDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccTFEPolicySet_inclusionType(org.Name, "initial", wsScope),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "inclusion_type", "workspaces"),
+					resource.TestCheckResourceAttr(resourceName, "global", "true"),
+				),
+			},
+			{
+				// Regression: an unrelated update must not send global.
+				Config: testAccTFEPolicySet_inclusionType(org.Name, "changed", wsScope),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "description", "changed"),
+					resource.TestCheckResourceAttr(resourceName, "inclusion_type", "workspaces"),
+					resource.TestCheckResourceAttr(resourceName, "global", "true"),
+				),
+			},
+			{
+				Config: testAccTFEPolicySet_inclusionType(org.Name, "changed", `inclusion_type = "explicit"
+  workspace_ids  = [tfe_workspace.foo.id]`),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "inclusion_type", "explicit"),
+					resource.TestCheckResourceAttr(resourceName, "global", "false"),
+					resource.TestCheckResourceAttr(resourceName, "workspace_ids.#", "1"),
+				),
+			},
+			{
+				Config: testAccTFEPolicySet_inclusionType(org.Name, "changed", wsScope),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "inclusion_type", "workspaces"),
+					resource.TestCheckResourceAttr(resourceName, "global", "true"),
+					resource.TestCheckResourceAttr(resourceName, "workspace_ids.#", "0"),
+				),
+			},
+		},
+	})
+}
+
+func TestAccTFEPolicySet_inclusionTypeTFPolicy(t *testing.T) {
+	skipUnlessPolicySetInclusionTypeEnabled(t)
+
+	orgName := "tst-" + randomString(t)
+	resourceName := "tfe_policy_set.foobar"
+
+	resource.Test(t, resource.TestCase{
+		PreCheck: func() {
+			testAccPreCheck(t)
+			testAccCreateTFPolicyOrganizationNamed(t, orgName)
+		},
+		ProtoV6ProviderFactories: testAccMuxedProviders,
+		CheckDestroy:             testAccCheckTFEPolicySetDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccTFEPolicySetTFPolicy_inclusionType(orgName, "workspaces"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "inclusion_type", "workspaces"),
+					resource.TestCheckResourceAttr(resourceName, "global", "false"),
+				),
+			},
+			{
+				// "global"/"stacks" are covered by TestAccTFEPolicySet_inclusionTypeTFPolicyAllScopes.
+				Config: testAccTFEPolicySetTFPolicy_inclusionType(orgName, "explicit"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "inclusion_type", "explicit"),
+					resource.TestCheckResourceAttr(resourceName, "global", "false"),
+				),
+			},
+		},
+	})
+}
+
+func TestAccTFEPolicySet_inclusionTypeWorkspaceIDsConflict(t *testing.T) {
+	skipUnlessPolicySetInclusionTypeEnabled(t)
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccMuxedProviders,
+		Steps: []resource.TestStep{
+			{
+				// Fully known literals so validation runs at plan time.
+				Config: `
+resource "tfe_policy_set" "test" {
+  name           = "tst-inclusion-conflict"
+  organization   = "unused-for-plan-validation"
+  kind           = "sentinel"
+  inclusion_type = "workspaces"
+  workspace_ids  = ["ws-placeholder"]
+}`,
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`workspace_ids must be empty when inclusion_type is "workspaces"`),
+			},
+		},
+	})
+}
+
+func TestPolicySetGlobalNotDeprecated(t *testing.T) {
+	if d := resourceTFEPolicySet().Schema["global"].Deprecated; d != "" {
+		t.Fatalf("global must not be deprecated, got %q", d)
+	}
+}
+
+func TestAccTFEPolicySet_inclusionTypeTFPolicyAllScopes(t *testing.T) {
+	skipUnlessPolicySetInclusionTypeEnabled(t)
+	skipUnlessStackPolicySetsSupported(t)
+
+	rInt := rand.New(rand.NewSource(time.Now().UnixNano())).Int()
+	resourceName := "tfe_policy_set.test"
+	cfg := func(inclusionType string) string {
+		return fmt.Sprintf(`
+resource "tfe_organization" "test" {
+  name           = "tst-terraform-%d"
+  email          = "admin@tfe.local"
+  stacks_enabled = true
+}
+
+resource "tfe_policy_set" "test" {
+  name           = "tst-all-scopes"
+  organization   = tfe_organization.test.name
+  kind           = "tfpolicy"
+  inclusion_type = %q
+}`, rInt, inclusionType)
+	}
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccMuxedProviders,
+		CheckDestroy:             testAccCheckTFEPolicySetDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: cfg("global"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "inclusion_type", "global"),
+					resource.TestCheckResourceAttr(resourceName, "global", "true"),
+				),
+			},
+			{
+				Config: cfg("stacks"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "inclusion_type", "stacks"),
+					resource.TestCheckResourceAttr(resourceName, "global", "false"),
+				),
+			},
+			{
+				Config: cfg("explicit"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "inclusion_type", "explicit"),
+					resource.TestCheckResourceAttr(resourceName, "global", "false"),
+				),
+			},
+		},
+	})
+}
+
+func testAccTFEPolicySet_inclusionTypeTags(organization, tagMatchLogic string) string {
+	return fmt.Sprintf(`
+resource "tfe_workspace" "test" {
+  name         = "tst-inclusion-tags-ws"
+  organization = "%[1]s"
+  tags = {
+    env = "prod"
+  }
+}
+
+resource "tfe_policy_set" "test" {
+  name           = "tst-inclusion-tags"
+  organization   = "%[1]s"
+  inclusion_type = "tags"
+  %[2]s
+}
+
+resource "tfe_tag_policy_set" "test" {
+  policy_set_id = tfe_policy_set.test.id
+  depends_on    = [tfe_workspace.test]
+  key           = "env"
+  value         = "prod"
+}`, organization, tagMatchLogic)
+}
+
+func TestAccTFEPolicySet_inclusionTypeTags(t *testing.T) {
+	skipUnlessPolicySetInclusionTypeEnabled(t)
+
+	tfeClient, err := getClientUsingEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	org, orgCleanup := createBusinessOrganization(t, tfeClient)
+	t.Cleanup(orgCleanup)
+
+	resourceName := "tfe_policy_set.test"
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccMuxedProviders,
+		CheckDestroy:             testAccCheckTFEPolicySetDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccTFEPolicySet_inclusionTypeTags(org.Name, `tag_match_logic = "any"`),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "inclusion_type", "tags"),
+					resource.TestCheckResourceAttr(resourceName, "global", "false"),
+					resource.TestCheckResourceAttr(resourceName, "tag_match_logic", "any"),
+				),
+			},
+			{
+				// Removing tag_match_logic keeps the existing value.
+				Config: testAccTFEPolicySet_inclusionTypeTags(org.Name, ""),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+				Check: resource.TestCheckResourceAttr(resourceName, "tag_match_logic", "any"),
+			},
+		},
+	})
+}
+
+func TestAccTFEPolicySet_inclusionTypeExplicitRejectsTagPolicySet(t *testing.T) {
+	skipUnlessPolicySetInclusionTypeEnabled(t)
+
+	tfeClient, err := getClientUsingEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	org, orgCleanup := createBusinessOrganization(t, tfeClient)
+	t.Cleanup(orgCleanup)
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccMuxedProviders,
+		CheckDestroy:             testAccCheckTFEPolicySetDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config:      strings.Replace(testAccTFEPolicySet_inclusionTypeTags(org.Name, ""), `"tags"`, `"explicit"`, 1),
+				ExpectError: regexp.MustCompile(`cannot\s+have\s+tag\s+inclusions`),
+			},
+		},
+	})
+}
+
+// Removing inclusion_type keeps the stored value. Covers workspaces and explicit, not every type.
+func TestAccTFEPolicySet_removeInclusionType(t *testing.T) {
+	skipUnlessPolicySetInclusionTypeEnabled(t)
+
+	tfeClient, err := getClientUsingEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	org, orgCleanup := createBusinessOrganization(t, tfeClient)
+	t.Cleanup(orgCleanup)
+
+	resourceName := "tfe_policy_set.foobar"
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccMuxedProviders,
+		CheckDestroy:             testAccCheckTFEPolicySetDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccTFEPolicySet_inclusionType(org.Name, "d", `inclusion_type = "workspaces"`),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "inclusion_type", "workspaces"),
+					resource.TestCheckResourceAttr(resourceName, "global", "true"),
+				),
+			},
+			{
+				Config: testAccTFEPolicySet_inclusionType(org.Name, "d", ""),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "inclusion_type", "workspaces"),
+					resource.TestCheckResourceAttr(resourceName, "global", "true"),
+				),
+			},
+			{
+				Config: testAccTFEPolicySet_inclusionType(org.Name, "d", `inclusion_type = "explicit"
+  workspace_ids  = [tfe_workspace.foo.id]`),
+				Check: resource.TestCheckResourceAttr(resourceName, "inclusion_type", "explicit"),
+			},
+			{
+				Config: testAccTFEPolicySet_inclusionType(org.Name, "d", `workspace_ids = [tfe_workspace.foo.id]`),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+				Check: resource.TestCheckResourceAttr(resourceName, "inclusion_type", "explicit"),
+			},
+		},
+	})
+}
+
+// Not gated: configs written for the released provider must plan empty with this one.
+func TestAccTFEPolicySet_upgradeFromReleasedProvider(t *testing.T) {
+	skipIfUnitTest(t)
+
+	tfeClient, err := getClientUsingEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	org, orgCleanup := createBusinessOrganization(t, tfeClient)
+	t.Cleanup(orgCleanup)
+
+	cfg := fmt.Sprintf(`
+resource "tfe_policy_set" "global_true" {
+  name         = "tst-upgrade-global-true"
+  organization = "%[1]s"
+  kind         = "sentinel"
+  global       = true
+}
+
+resource "tfe_policy_set" "global_false" {
+  name         = "tst-upgrade-global-false"
+  organization = "%[1]s"
+  kind         = "sentinel"
+  global       = false
+}
+
+resource "tfe_policy_set" "global_unset" {
+  name         = "tst-upgrade-global-unset"
+  organization = "%[1]s"
+  kind         = "sentinel"
+}
+
+resource "tfe_workspace" "x" {
+  name         = "tst-upgrade-ws"
+  organization = "%[1]s"
+}
+
+resource "tfe_policy_set" "workspace_ids" {
+  name          = "tst-upgrade-workspace-ids"
+  organization  = "%[1]s"
+  kind          = "sentinel"
+  workspace_ids = [tfe_workspace.x.id]
+}
+
+resource "tfe_policy_set" "tag_match_logic" {
+  name            = "tst-upgrade-tag-match-logic"
+  organization    = "%[1]s"
+  kind            = "opa"
+  tag_match_logic = "any"
+}`, org.Name)
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:     func() { testAccPreCheck(t) },
+		CheckDestroy: testAccCheckTFEPolicySetDestroy,
+		// inclusion_type was added after 0.84.0, so it is absent from the recorded state.
+		Steps: testAccFrameworkMigrationSteps(t, "tfe_policy_set", "0.84.0", cfg,
+			withIgnoredAttributes("inclusion_type")),
+	})
+}
+
+// Not gated: removing global from the config must keep the current scope.
+func TestAccTFEPolicySet_removeGlobalKeepsScope(t *testing.T) {
+	skipIfUnitTest(t)
+
+	tfeClient, err := getClientUsingEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	org, orgCleanup := createBusinessOrganization(t, tfeClient)
+	t.Cleanup(orgCleanup)
+
+	resourceName := "tfe_policy_set.foobar"
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccMuxedProviders,
+		CheckDestroy:             testAccCheckTFEPolicySetDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccTFEPolicySet_inclusionType(org.Name, "global", "global = true"),
+				Check:  resource.TestCheckResourceAttr(resourceName, "global", "true"),
+			},
+			{
+				Config: testAccTFEPolicySet_inclusionType(org.Name, "global", ""),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+				Check: resource.TestCheckResourceAttr(resourceName, "global", "true"),
+			},
+		},
+	})
+}
+
+func testAccTFEPolicySet_inclusionType(organization, description, scope string) string {
+	return fmt.Sprintf(`
+resource "tfe_sentinel_policy" "foo" {
+  name         = "policy-foo"
+  policy       = "main = rule { true }"
+  organization = "%[1]s"
+}
+
+resource "tfe_workspace" "foo" {
+  name         = "workspace-foo"
+  organization = "%[1]s"
+}
+
+resource "tfe_policy_set" "foobar" {
+  name         = "tst-inclusion-type"
+  description  = "%[2]s"
+  organization = "%[1]s"
+  kind         = "sentinel"
+  policy_ids   = [tfe_sentinel_policy.foo.id]
+  %[3]s
+}`, organization, description, scope)
+}
+
+func testAccTFEPolicySetTFPolicy_inclusionType(organization, inclusionType string) string {
+	return fmt.Sprintf(`
+resource "tfe_policy_set" "foobar" {
+  name           = "tst-tfpolicy-inclusion-type"
+  organization   = "%s"
+  kind           = "tfpolicy"
+  inclusion_type = "%s"
+}`, organization, inclusionType)
+}
+
+func TestPolicySetCustomizeDiffInclusionType(t *testing.T) {
+	str := cty.String
+	res := resourceTFEPolicySet()
+	block := res.CoreConfigSchema()
+	ty := block.ImpliedType()
+
+	build := func(vals map[string]cty.Value) cty.Value {
+		attrs := map[string]cty.Value{}
+		for name, at := range ty.AttributeTypes() {
+			attrs[name] = cty.NullVal(at)
+		}
+		for k, v := range vals {
+			attrs[k] = v
+		}
+		return cty.ObjectVal(attrs)
+	}
+	wsIDs := cty.SetVal([]cty.Value{cty.StringVal("ws-x")})
+
+	cases := map[string]struct {
+		state, config  map[string]cty.Value
+		wantGlobal     string // "" means no planned change expected
+		wantITComputed bool
+		wantGlobalComp bool
+		wantIT         string
+		noState        bool // new resource
+		wantNoDiff     bool // no planned change to global or inclusion_type
+	}{
+		"workspace_ids only makes global set non-global": {
+			state:      map[string]cty.Value{"global": cty.True, "inclusion_type": cty.StringVal("")},
+			config:     map[string]cty.Value{"workspace_ids": wsIDs},
+			wantGlobal: "false", wantITComputed: true,
+		},
+		"unknown inclusion_type makes global computed": {
+			state:          map[string]cty.Value{"global": cty.False, "inclusion_type": cty.StringVal("")},
+			config:         map[string]cty.Value{"inclusion_type": cty.UnknownVal(str)},
+			wantGlobalComp: true,
+		},
+		"unknown global makes inclusion_type computed": {
+			state:          map[string]cty.Value{"global": cty.False, "inclusion_type": cty.StringVal("explicit")},
+			config:         map[string]cty.Value{"global": cty.UnknownVal(cty.Bool)},
+			wantITComputed: true,
+		},
+		"wholly unknown workspace_ids makes global computed": {
+			state:          map[string]cty.Value{"global": cty.True, "inclusion_type": cty.StringVal("")},
+			config:         map[string]cty.Value{"workspace_ids": cty.UnknownVal(cty.Set(str))},
+			wantGlobalComp: true, wantITComputed: true,
+		},
+		"neither attribute with global true keeps scope": {
+			state:      map[string]cty.Value{"global": cty.True, "inclusion_type": cty.StringVal("")},
+			config:     map[string]cty.Value{},
+			wantNoDiff: true,
+		},
+		"neither attribute with global false has no diff": {
+			state:      map[string]cty.Value{"global": cty.False, "inclusion_type": cty.StringVal("")},
+			config:     map[string]cty.Value{},
+			wantNoDiff: true,
+		},
+		"new resource with neither attribute plans global computed": {
+			config:         map[string]cty.Value{},
+			noState:        true,
+			wantGlobalComp: true,
+		},
+		"inclusion_type workspaces config matches state": {
+			state:      map[string]cty.Value{"global": cty.True, "inclusion_type": cty.StringVal("workspaces")},
+			config:     map[string]cty.Value{"inclusion_type": cty.StringVal("workspaces")},
+			wantNoDiff: true,
+		},
+		"inclusion_type workspaces plans global true": {
+			state:      map[string]cty.Value{"global": cty.False, "inclusion_type": cty.StringVal("")},
+			config:     map[string]cty.Value{"inclusion_type": cty.StringVal("workspaces")},
+			wantGlobal: "true", wantIT: "workspaces",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			common := map[string]cty.Value{
+				"id": cty.StringVal("polset-1"), "name": cty.StringVal("p"), "organization": cty.StringVal("org"),
+				"kind": cty.StringVal("sentinel"),
+			}
+			merge := func(m map[string]cty.Value) map[string]cty.Value {
+				out := map[string]cty.Value{}
+				for k, v := range common {
+					out[k] = v
+				}
+				for k, v := range m {
+					out[k] = v
+				}
+				return out
+			}
+			var s *sdkterraform.InstanceState
+			if !tc.noState {
+				s = sdkterraform.NewInstanceStateShimmedFromValue(build(merge(tc.state)), 0)
+				s.ID = "polset-1"
+			} else {
+				s = &sdkterraform.InstanceState{}
+			}
+			cfgVal := build(merge(tc.config))
+			s.RawConfig = cfgVal
+			rc := sdkterraform.NewResourceConfigShimmed(cfgVal, block)
+			diff, err := res.SimpleDiff(context.Background(), s, rc, ConfiguredClient{Organization: "org"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantNoDiff {
+				if diff != nil && (diff.Attributes["global"] != nil || diff.Attributes["inclusion_type"] != nil) {
+					t.Fatalf("unexpected diff: %#v", diff.Attributes)
+				}
+				return
+			}
+			if diff == nil {
+				t.Fatal("expected a diff")
+			}
+			g, it := diff.Attributes["global"], diff.Attributes["inclusion_type"]
+			if tc.wantGlobal != "" && (g == nil || g.New != tc.wantGlobal) {
+				t.Fatalf("global diff = %#v, want new %q", g, tc.wantGlobal)
+			}
+			if tc.wantGlobalComp && (g == nil || !g.NewComputed) {
+				t.Fatalf("global diff = %#v, want computed", g)
+			}
+			if tc.wantITComputed && (it == nil || !it.NewComputed) {
+				t.Fatalf("inclusion_type diff = %#v, want computed", it)
+			}
+			if tc.wantIT != "" && (it == nil || it.New != tc.wantIT) {
+				t.Fatalf("inclusion_type diff = %#v, want new %q", it, tc.wantIT)
+			}
+		})
+	}
+}
+
+func TestValidatePolicySetInclusionTypeConfig(t *testing.T) {
+	str := cty.String
+	cfg := func(it, tml cty.Value) cty.Value {
+		return cty.ObjectVal(map[string]cty.Value{"inclusion_type": it, "tag_match_logic": tml})
+	}
+	s := cty.StringVal
+	null := cty.NullVal(str)
+	unk := cty.UnknownVal(str)
+	cases := map[string]struct {
+		config    cty.Value
+		kind      tfe.PolicyKind
+		kindKnown bool
+		stored    string
+		wantErr   string
+	}{
+		"null config":             {cty.NullVal(cty.DynamicPseudoType), tfe.Sentinel, true, "", ""},
+		"dynamic unknown":         {cty.DynamicVal, tfe.Sentinel, true, "", ""},
+		"inclusion_type null":     {cfg(null, s("any")), tfe.Sentinel, true, "", ""},
+		"inclusion_type unknown":  {cfg(unk, s("any")), tfe.Sentinel, true, "", ""},
+		"global sentinel":         {cfg(s("global"), null), tfe.Sentinel, true, "", `inclusion_type "global" requires kind "tfpolicy"`},
+		"stacks opa":              {cfg(s("stacks"), null), tfe.OPA, true, "", `inclusion_type "stacks" requires kind "tfpolicy"`},
+		"global tfpolicy":         {cfg(s("global"), null), tfe.TFPolicy, true, "", ""},
+		"global kind unknown":     {cfg(s("global"), null), tfe.Sentinel, false, "", ""},
+		"workspaces sentinel":     {cfg(s("workspaces"), null), tfe.Sentinel, true, "", ""},
+		"explicit opa":            {cfg(s("explicit"), null), tfe.OPA, true, "", ""},
+		"stacks with tml":         {cfg(s("stacks"), s("any")), tfe.TFPolicy, true, "", "tag_match_logic must be omitted"},
+		"explicit with tml":       {cfg(s("explicit"), s("all")), tfe.Sentinel, true, "", "tag_match_logic must be omitted"},
+		"stacks with unknown tml": {cfg(s("stacks"), unk), tfe.TFPolicy, true, "", ""},
+		"workspaces with tml":     {cfg(s("workspaces"), s("any")), tfe.Sentinel, true, "", ""},
+		"tags create no tml":      {cfg(s("tags"), null), tfe.Sentinel, true, "", `must be "any" or "all"`},
+		"tags stored empty":       {cfg(s("tags"), null), tfe.Sentinel, true, "", `must be "any" or "all"`},
+		"tags stored any":         {cfg(s("tags"), null), tfe.Sentinel, true, "any", ""},
+		"tags stored all":         {cfg(s("tags"), null), tfe.Sentinel, true, "all", ""},
+		"tags with tml":           {cfg(s("tags"), s("all")), tfe.Sentinel, true, "", ""},
+		"tags with unknown tml":   {cfg(s("tags"), unk), tfe.Sentinel, true, "", ""},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			err := validatePolicySetInclusionTypeConfig(tc.config, tc.kind, tc.kindKnown, tc.stored)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("want error containing %q, got: %v", tc.wantErr, err)
+			}
+		})
+	}
+}
+
+func TestCheckPolicySetInclusionTypeSupported(t *testing.T) {
+	const prefix = "inclusion_type requires HCP Terraform or Terraform Enterprise 2.2"
+	cases := []struct {
+		cloud   bool
+		version string
+		wantErr bool
+	}{
+		{true, "", false},
+		{true, "2.0.0", false},
+		{false, "2.2.0", false},
+		{false, "2.3.1", false},
+		{false, "2.1.0", true},
+		{false, "v202401-1", true},
+		{false, "", true},
+	}
+	for _, tc := range cases {
+		err := checkPolicySetInclusionTypeSupported(tc.cloud, tc.version)
+		if !tc.wantErr {
+			if err != nil {
+				t.Errorf("cloud=%v version=%q: unexpected error: %v", tc.cloud, tc.version, err)
+			}
+			continue
+		}
+		if err == nil || !strings.HasPrefix(err.Error(), prefix) || !strings.Contains(err.Error(), "global") {
+			t.Errorf("cloud=%v version=%q: want 2.2 error, got: %v", tc.cloud, tc.version, err)
+		}
+		if err != nil && tc.version == "2.1.0" && strings.Contains(err.Error(), "<nil>") {
+			t.Errorf("version=%q: message must not contain <nil>: %v", tc.version, err)
+		}
+	}
+}
+
+func TestPolicySetTagMatchLogicOmission(t *testing.T) {
+	res := resourceTFEPolicySet()
+	block := res.CoreConfigSchema()
+	ty := block.ImpliedType()
+	build := func(vals map[string]cty.Value) cty.Value {
+		attrs := map[string]cty.Value{}
+		for name, at := range ty.AttributeTypes() {
+			attrs[name] = cty.NullVal(at)
+		}
+		for k, v := range vals {
+			attrs[k] = v
+		}
+		return cty.ObjectVal(attrs)
+	}
+	common := map[string]cty.Value{
+		"id": cty.StringVal("polset-1"), "name": cty.StringVal("p"), "organization": cty.StringVal("org"),
+		"kind": cty.StringVal("sentinel"),
+	}
+	merge := func(m map[string]cty.Value) map[string]cty.Value {
+		out := map[string]cty.Value{}
+		for k, v := range common {
+			out[k] = v
+		}
+		for k, v := range m {
+			out[k] = v
+		}
+		return out
+	}
+	cases := map[string]struct {
+		state, config map[string]cty.Value
+		noState       bool
+		wantTMLDiff   bool
+		wantErr       string
+	}{
+		"tags suppresses reset": {
+			state:  map[string]cty.Value{"global": cty.False, "inclusion_type": cty.StringVal("tags"), "tag_match_logic": cty.StringVal("any")},
+			config: map[string]cty.Value{"inclusion_type": cty.StringVal("tags")},
+		},
+		"stored tags with neither set suppresses reset": {
+			state:  map[string]cty.Value{"global": cty.False, "inclusion_type": cty.StringVal("tags"), "tag_match_logic": cty.StringVal("any")},
+			config: map[string]cty.Value{},
+		},
+		"stored explicit with neither set still plans reset": {
+			state:       map[string]cty.Value{"global": cty.False, "inclusion_type": cty.StringVal("explicit"), "tag_match_logic": cty.StringVal("any")},
+			config:      map[string]cty.Value{},
+			wantTMLDiff: true,
+		},
+		"null inclusion_type still plans reset": {
+			state:       map[string]cty.Value{"global": cty.False, "inclusion_type": cty.StringVal(""), "tag_match_logic": cty.StringVal("any")},
+			config:      map[string]cty.Value{},
+			wantTMLDiff: true,
+		},
+		"create tags without tml errors": {
+			config:  map[string]cty.Value{"inclusion_type": cty.StringVal("tags")},
+			noState: true,
+			wantErr: `must be "any" or "all"`,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			var s *sdkterraform.InstanceState
+			if tc.noState {
+				s = &sdkterraform.InstanceState{}
+			} else {
+				s = sdkterraform.NewInstanceStateShimmedFromValue(build(merge(tc.state)), 0)
+				s.ID = "polset-1"
+			}
+			cfgVal := build(merge(tc.config))
+			s.RawConfig = cfgVal
+			rc := sdkterraform.NewResourceConfigShimmed(cfgVal, block)
+			diff, err := res.SimpleDiff(context.Background(), s, rc, ConfiguredClient{Organization: "org"})
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("want error containing %q, got: %v", tc.wantErr, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got bool
+			if diff != nil {
+				got = diff.Attributes["tag_match_logic"] != nil
+			}
+			if got != tc.wantTMLDiff {
+				t.Fatalf("tag_match_logic diff present = %v, want %v (%#v)", got, tc.wantTMLDiff, diff)
+			}
+		})
+	}
 }

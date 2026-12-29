@@ -6,6 +6,7 @@ description: |-
   Policies are rules enforced on Terraform runs. Three policy-as-code frameworks are integrated with HCP Terraform and Terraform Enterprise: Sentinel, Open Policy Agent (OPA), and Terraform policy (tfpolicy). On Terraform Enterprise, Terraform policy requires v2.1.0 or later.
   Policy sets are groups of policies that are applied together to related workspaces. By using policy sets, you can group your policies by attributes such as environment or region. Individual policies that are members of policy sets will only be checked for workspaces that the policy set is attached to.
   ~> Note: Tag-based scoping and explicit workspace/project associations are mutually exclusive on a policy set. To switch between them, first remove the existing association (terraform apply), then add the new one (terraform apply).
+  -> Note: Do not mix this resource with scope changes made outside Terraform. Set inclusion_type on tfe_policy_set so that scope changes made in the UI are reverted on the next apply.
 ---
 
 # Resource: tfe_project_policy_set
@@ -17,6 +18,8 @@ Policies are rules enforced on Terraform runs. Three policy-as-code frameworks a
 Policy sets are groups of policies that are applied together to related workspaces. By using policy sets, you can group your policies by attributes such as environment or region. Individual policies that are members of policy sets will only be checked for workspaces that the policy set is attached to.
 
 ~> **Note:** Tag-based scoping and explicit workspace/project associations are mutually exclusive on a policy set. To switch between them, first remove the existing association (`terraform apply`), then add the new one (`terraform apply`).
+
+-> **Note:** Do not mix this resource with scope changes made outside Terraform. Set `inclusion_type` on `tfe_policy_set` so that scope changes made in the UI are reverted on the next apply.
 
 ## Example Usage
 
