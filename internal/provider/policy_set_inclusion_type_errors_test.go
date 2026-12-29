@@ -20,7 +20,8 @@ func TestIsPolicySetScopeError(t *testing.T) {
 		want bool
 	}{
 		"v1 scope text": {errors.New("This policy set is scoped to all workspaces and cannot be directly attached to workspaces"), true},
-		"v2 422":        {fmt.Errorf("wrapped: %w", &tfev2.APIError{StatusCode: 422, Message: "Unprocessable Entity"}), true},
+		"v2 422 scope":  {fmt.Errorf("wrapped: %w", &tfev2.APIError{StatusCode: 422, Message: "Unprocessable Entity", Details: []string{"This policy set is scoped to all Stacks and cannot be directly attached to Stacks"}}), true},
+		"v2 422 other":  {&tfev2.APIError{StatusCode: 422, Message: "Unprocessable Entity", Details: []string{"Name has already been taken"}}, false},
 		"v1 not found":  {tfe.ErrResourceNotFound, false},
 		"v2 not found":  {tfev2.ErrNotFound, false},
 		"nil":           {nil, false},

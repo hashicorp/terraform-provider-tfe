@@ -2716,7 +2716,7 @@ func TestAccTFEPolicySet_inclusionTypeExplicitRejectsTagPolicySet(t *testing.T) 
 	})
 }
 
-// Removing inclusion_type keeps the stored value for every type.
+// Removing inclusion_type keeps the stored value. Covers workspaces and explicit, not every type.
 func TestAccTFEPolicySet_removeInclusionType(t *testing.T) {
 	skipUnlessPolicySetInclusionTypeEnabled(t)
 
@@ -3147,6 +3147,15 @@ func TestPolicySetTagMatchLogicOmission(t *testing.T) {
 		"tags suppresses reset": {
 			state:  map[string]cty.Value{"global": cty.False, "inclusion_type": cty.StringVal("tags"), "tag_match_logic": cty.StringVal("any")},
 			config: map[string]cty.Value{"inclusion_type": cty.StringVal("tags")},
+		},
+		"stored tags with neither set suppresses reset": {
+			state:  map[string]cty.Value{"global": cty.False, "inclusion_type": cty.StringVal("tags"), "tag_match_logic": cty.StringVal("any")},
+			config: map[string]cty.Value{},
+		},
+		"stored explicit with neither set still plans reset": {
+			state:       map[string]cty.Value{"global": cty.False, "inclusion_type": cty.StringVal("explicit"), "tag_match_logic": cty.StringVal("any")},
+			config:      map[string]cty.Value{},
+			wantTMLDiff: true,
 		},
 		"null inclusion_type still plans reset": {
 			state:       map[string]cty.Value{"global": cty.False, "inclusion_type": cty.StringVal(""), "tag_match_logic": cty.StringVal("any")},

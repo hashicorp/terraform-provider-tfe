@@ -241,7 +241,7 @@ func resourceTFEPolicySet() *schema.Resource {
 			},
 
 			"workspace_ids": {
-				Description:   "A list of workspace IDs. This value must not be provided if `global` is provided.",
+				Description:   "A list of workspace IDs. This value must not be provided if `global` is provided. Must be empty unless `inclusion_type` is `explicit`.",
 				Type:          schema.TypeSet,
 				Optional:      true,
 				Computed:      true,
@@ -250,19 +250,28 @@ func resourceTFEPolicySet() *schema.Resource {
 			},
 
 			"tag_match_logic": {
-				Description:  "Controls how this policy set matches workspaces by tags. `any` matches workspaces that have at least one of the tags. `all` matches workspaces that have every tag. It applies to tag inclusions and tag exclusions. It is required when `inclusion_type = \"tags\"`. On update you can leave it out if a value is already stored, and the stored value is kept. It must not be set when `inclusion_type` is `stacks` or `explicit`. In other cases, removing it clears the stored value. A policy set that stores the `tags` inclusion type cannot have it cleared.",
+				Description:  "Controls how this policy set matches workspaces by tags. `any` matches workspaces that have at least one of the tags. `all` matches workspaces that have every tag. It applies to tag inclusions and tag exclusions. It is required when `inclusion_type = \"tags\"`. On update you can leave it out if a value is already stored, and the stored value is kept. Omitting it also keeps the stored value when `inclusion_type` is `tags` in the configuration or the stored inclusion type is `tags`. It must not be set when `inclusion_type` is `stacks` or `explicit`. In other cases, removing it clears the stored value. A policy set that stores the `tags` inclusion type cannot have it cleared.",
 				Type:         schema.TypeString,
 				Optional:     true,
 				ValidateFunc: validation.StringInSlice([]string{"any", "all"}, false),
 				// Omitting tag_match_logic with inclusion_type "tags" keeps the stored value instead of
 				// planning a reset to "".
+				// shortcut: if inclusion_type is unknown at plan and becomes "tags" at apply with
+				// tag_match_logic omitted, Terraform reports an inconsistent final plan; set
+				// inclusion_type to a known value.
 				DiffSuppressFunc: func(_, old, new string, d *schema.ResourceData) bool {
 					cfg := d.GetRawConfig()
 					if new != "" || old == "" || cfg.IsNull() || !cfg.IsKnown() {
 						return false
 					}
 					it := cfg.GetAttr("inclusion_type")
-					return cfg.GetAttr("tag_match_logic").IsNull() && it.IsKnown() && !it.IsNull() && it.AsString() == "tags"
+					if !cfg.GetAttr("tag_match_logic").IsNull() || !it.IsKnown() {
+						return false
+					}
+					if it.IsNull() {
+						return d.Get("inclusion_type").(string) == "tags"
+					}
+					return it.AsString() == "tags"
 				},
 			},
 		},
